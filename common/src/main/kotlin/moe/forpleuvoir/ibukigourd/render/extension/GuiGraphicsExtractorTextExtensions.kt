@@ -140,7 +140,7 @@ fun GuiGraphicsExtractor.pushStringLines(
     font: Font = textRenderer,
     scissorArea: ScreenRectangle? = peekScissorRect()
 ) {
-    val texts = string.wrapToLines(area.width.toFloat())
+    val texts = string.wrapToLinesByCodePoint(area.width.toFloat())
     val verticalOffsets = IntArray(texts.size)
     verticalArrangement.run {
         density.arrange(area.height, IntArray(texts.size) { font.lineHeight }, verticalOffsets)
@@ -164,7 +164,7 @@ fun GuiGraphicsExtractor.pushStringLines(
     font: Font = textRenderer,
     scissorArea: ScreenRectangle? = peekScissorRect()
 ) {
-    val texts = string.wrapToLines(area.width.toFloat())
+    val texts = string.wrapToLinesByCodePoint(area.width.toFloat())
     val verticalOffsets = IntArray(texts.size)
     verticalArrangement.run {
         density.arrange(area.height, IntArray(texts.size) { font.lineHeight }, verticalOffsets)
@@ -188,7 +188,7 @@ fun GuiGraphicsExtractor.pushTextLines(
     font: Font = textRenderer,
     scissorArea: ScreenRectangle? = peekScissorRect()
 ) {
-    val texts = text.wrapToTextLines(area.width.toFloat())
+    val texts = text.wrapToTextLinesByCodePoint(area.width.toFloat())
     val verticalOffsets = IntArray(texts.size)
     verticalArrangement.run {
         density.arrange(area.height, IntArray(texts.size) { font.lineHeight }, verticalOffsets)
@@ -212,7 +212,7 @@ fun GuiGraphicsExtractor.pushTextLines(
     font: Font = textRenderer,
     scissorArea: ScreenRectangle? = peekScissorRect()
 ) {
-    val texts = text.wrapToTextLines(area.width.toFloat())
+    val texts = text.wrapToTextLinesByCodePoint(area.width.toFloat())
     val verticalOffsets = IntArray(texts.size)
     verticalArrangement.run {
         density.arrange(area.height, IntArray(texts.size) { font.lineHeight }, verticalOffsets)

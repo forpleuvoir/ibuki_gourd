@@ -1,3 +1,9 @@
+v1.1.1-alpha
+  - **【文本】**折行改按码位（code point）拆分：新增 `wrapToLinesByCodePoint` / `wrapToTextLinesByCodePoint` 系列（含 `Text` / `Iterable<String>` / `Iterable<Text>` 变体），代理对（emoji 等非 BMP 字符）不再被拆到两行渲染成替换字符
+  - **【文本】**折行宽度改为逐单位累加，去掉每字符 `toString()` 拼接的 O(n²)；`§` 格式化前缀与其后一个字符合成一个零宽单位参与宽度判断（其后是换行或代理对半区时不合并）；`lineWrapping` 的 `start` / `end` 仍是原字符串的 char 偏移
+  - **【文本】**旧 `wrapToLines` / `wrapToTextLines` 标 `@Deprecated`，签名与行为不变，新代码请用 `*ByCodePoint`
+  - **【行为变更】**每行首个折行单位自身就超过单行宽度时，不再先产出一个空行（旧实现得 `["", 单位]`，新实现得 `[单位]`）；除这一条外，纯 BMP 文本（含 `§` 格式化码与 `\n`）的折行结果与旧实现逐元素一致
+
 v1.1.0-alpha
   - `Minecraft`版本更新至`26.3`（Fabric API `0.165.0+26.3` / Loader `0.20.1` / Loom `1.19.3` / Fabric Kotlin `1.14.2+kotlin.2.4.21`；NeoForge `26.3.0.99` / moddev `2.0.148` / neoForm `26.3-1` / Kotlin for Forge `6.4.0`；ModMenu `21.0.0`）
   - 工具链更新至`Kotlin` `2.4.21` / `Gradle` `9.8.2`；`Mixin` `0.8.7` + MixinExtras `0.5.5`
