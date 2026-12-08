@@ -3,6 +3,7 @@ v1.1.1-alpha
   - **【文本】**折行宽度改为逐单位累加，去掉每字符 `toString()` 拼接的 O(n²)；`§` 格式化前缀与其后一个字符合成一个零宽单位参与宽度判断（其后是换行或代理对半区时不合并）；`lineWrapping` 的 `start` / `end` 仍是原字符串的 char 偏移
   - **【文本】**旧 `wrapToLines` / `wrapToTextLines` 标 `@Deprecated`，签名与行为不变，新代码请用 `*ByCodePoint`
   - **【行为变更】**每行首个折行单位自身就超过单行宽度时，不再先产出一个空行（旧实现得 `["", 单位]`，新实现得 `[单位]`）；除这一条外，纯 BMP 文本（含 `§` 格式化码与 `\n`）的折行结果与旧实现逐元素一致
+  - **【构建】**`compose-minecraft` 升至 `0.2.2`（新增 BlockState 级方块渲染），并把该依赖从 `compileOnly` 改为 `compileOnlyApi`：编译期经 `apiElements` 传递给下游，运行期仍由平台提供，下游模块无需再自行声明版本
 
 v1.1.0-alpha
   - `Minecraft`版本更新至`26.3`（Fabric API `0.165.0+26.3` / Loader `0.20.1` / Loom `1.19.3` / Fabric Kotlin `1.14.2+kotlin.2.4.21`；NeoForge `26.3.0.99` / moddev `2.0.148` / neoForm `26.3-1` / Kotlin for Forge `6.4.0`；ModMenu `21.0.0`）

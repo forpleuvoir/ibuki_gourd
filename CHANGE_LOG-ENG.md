@@ -1,5 +1,8 @@
 > Entries for v1.0.0-alpha and earlier are maintained in Chinese only; see `CHANGE_LOG.md`.
 
+v1.1.1-alpha
+  - **[Build]** `compose-minecraft` bumped to `0.2.2` (adds BlockState-level block rendering) and switched from `compileOnly` to `compileOnlyApi`: it is exposed to downstream modules through `apiElements` at compile time while still being provided by the platform at runtime, so downstream no longer needs to declare the version itself
+
 v1.1.0-alpha
   - Updated to `Minecraft` `26.3` (Fabric API `0.165.0+26.3` / Loader `0.20.1` / Loom `1.19.3` / Fabric Kotlin `1.14.2+kotlin.2.4.21`; NeoForge `26.3.0.99` / moddev `2.0.148` / neoForm `26.3-1` / Kotlin for Forge `6.4.0`; ModMenu `21.0.0`)
   - Toolchain updated to `Kotlin` `2.4.21` / `Gradle` `9.8.2`; `Mixin` `0.8.7` + MixinExtras `0.5.5`

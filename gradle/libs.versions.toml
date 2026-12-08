@@ -8,7 +8,7 @@ kotlinxSerialization = "1.11.0"
 #other
 nebula = "0.4.0"
 #compose
-composeMinecraft = "0.2.0"
+composeMinecraft = "0.2.2"
 
 #minecraft
 minecraft = "26.3"

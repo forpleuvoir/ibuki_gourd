@@ -20,7 +20,7 @@ dependencies {
 
     compileOnlyApi(libs.nebula)
 
-    compileOnly(libs.composeMinecraft.common)
+    compileOnlyApi(libs.composeMinecraft.common)
 
     testImplementation(kotlin("test-junit5"))
 }
