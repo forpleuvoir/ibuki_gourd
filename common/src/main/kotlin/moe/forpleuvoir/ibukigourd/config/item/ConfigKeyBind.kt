@@ -19,6 +19,7 @@ import moe.forpleuvoir.nebula.common.util.checkType
 import moe.forpleuvoir.nebula.common.util.requireKey
 import moe.forpleuvoir.nebula.common.util.requireType
 import moe.forpleuvoir.nebula.config.Config
+import moe.forpleuvoir.nebula.config.ValueEquality
 import moe.forpleuvoir.nebula.config.ConfigGroup
 import moe.forpleuvoir.nebula.config.config
 import moe.forpleuvoir.nebula.config.pathWithRoot
@@ -74,36 +75,36 @@ class ToggleKeybind(
 class ConfigKeybind(
     name: String,
     defaultValue: Keybind
-) : Config<Keybind>(name, Keybind(defaultValue)) {
+) : Config<Keybind>(name, Keybind(defaultValue), equality = ValueEquality.Structural) {
 
-    override fun init() {
-        super.init()
-        InputHandler.register(getValue())
-        getValue().name = (this.parent?.translateText?.appendLTRArrow() ?: Literal()).append(this.translateText)
-        getValue().observe {
-            this.notifyChange()
+    private val keybind: Keybind = Keybind(this.defaultValue)
+
+    private var storing = false
+
+    override fun getValue(): Keybind = keybind
+
+    override fun store(value: Keybind) {
+        storing = true
+        try {
+            keybind.setFrom(value, false)
+        } finally {
+            storing = false
         }
     }
 
-    override var configValue: Keybind = Keybind(this.defaultValue)
+    override fun serializationOf(value: Keybind): SerializeElement = value.serialization()
 
-    override fun resetDefault() {
-        if (isDefault()) return
-        setValue(defaultValue)
+    override fun deserializeValue(element: SerializeElement): Keybind =
+        Keybind(defaultValue).also { it.deserialization(element) }
+
+    override fun init() {
+        super.init()
+        InputHandler.register(keybind)
+        keybind.name = (this.parent?.translateText?.appendLTRArrow() ?: Literal()).append(this.translateText)
+        keybind.observe {
+            if (!storing) this.notifyChange()
+        }
     }
-
-    override fun setValue(value: Keybind) {
-        getValue().setFrom(value, false)
-    }
-
-    override fun deserialization(data: SerializeElement) {
-        getValue().deserialization(data)
-    }
-
-    override fun serialization(): SerializeElement {
-        return getValue().serialization()
-    }
-
 }
 
 context(group: ConfigGroup)
@@ -119,11 +120,36 @@ class ConfigToggleKeybind(
     defaultEnabled: Boolean,
     defaultKeybind: Keybind,
     private val onSwitch: ConfigToggleKeybind.() -> Unit
-) : Config<ToggleKeybind>(name, ToggleKeybind(defaultKeybind, defaultEnabled)) {
+) : Config<ToggleKeybind>(
+    name,
+    ToggleKeybind(Keybind(defaultKeybind), defaultEnabled),
+    equality = ValueEquality.Structural
+) {
+
+    private val current: ToggleKeybind = ToggleKeybind(Keybind(this.defaultValue.keybind), this.defaultValue.enabled)
+
+    private var storing = false
+
+    override fun getValue(): ToggleKeybind = current
+
+    override fun store(value: ToggleKeybind) {
+        storing = true
+        try {
+            current.enabled = value.enabled
+            current.keybind.setFrom(value.keybind, false)
+        } finally {
+            storing = false
+        }
+    }
+
+    override fun serializationOf(value: ToggleKeybind): SerializeElement = value.serialization()
+
+    override fun deserializeValue(element: SerializeElement): ToggleKeybind =
+        ToggleKeybind(Keybind(defaultValue.keybind), defaultValue.enabled).also { it.deserialization(element) }
 
     override fun init() {
         super.init()
-        getValue().keybind.apply {
+        current.keybind.apply {
             action = {
                 toggle()
                 onSwitch()
@@ -131,16 +157,9 @@ class ConfigToggleKeybind(
             InputHandler.register(this)
             name = (this@ConfigToggleKeybind.parent?.translateText?.appendLTRArrow() ?: Literal()).append(translateText)
             observe {
-                this@ConfigToggleKeybind.notifyChange()
+                if (!storing) this@ConfigToggleKeybind.notifyChange()
             }
         }
-    }
-
-    override var configValue: ToggleKeybind = ToggleKeybind(Keybind(this.defaultValue.keybind), this.defaultValue.enabled)
-
-    override fun resetDefault() {
-        if (isDefault()) return
-        setValue(defaultValue)
     }
 
     inline var enabled: Boolean
@@ -155,28 +174,6 @@ class ConfigToggleKeybind(
         getValue().enabled = !enabled
         notifyChange()
     }
-
-    override fun setValue(value: ToggleKeybind) {
-        if (value == getValue()) return
-        var needNotify = false
-        if (value.enabled != getValue().enabled) {
-            getValue().enabled = value.enabled
-            needNotify = true
-        }
-        needNotify = getValue().keybind.setFrom(value.keybind, false) == false && needNotify
-        if (needNotify) {
-            notifyChange()
-        }
-    }
-
-    override fun deserialization(data: SerializeElement) {
-        getValue().deserialization(data)
-    }
-
-    override fun serialization(): SerializeElement {
-        return getValue().serialization()
-    }
-
 }
 
 /**

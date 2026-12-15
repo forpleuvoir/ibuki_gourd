@@ -5,6 +5,7 @@ import moe.forpleuvoir.nebula.config.Config
 import moe.forpleuvoir.nebula.config.ConfigGroup
 import moe.forpleuvoir.nebula.config.ConfigItem
 import moe.forpleuvoir.nebula.config.ConfigSerde
+import moe.forpleuvoir.nebula.config.ValueNormalizer
 import moe.forpleuvoir.nebula.serialization.codec.Codec
 import moe.forpleuvoir.nebula.serialization.codec.default
 import org.joml.*
@@ -12,16 +13,12 @@ import org.joml.*
 private class ConfigVector<T : Any>(
     name: String,
     defaultValue: T,
-    private val clamp: (T) -> T,
+    clamp: (T) -> T,
     serde: ConfigSerde<T>
-) : ConfigItem<T>(name, defaultValue, serde) {
+) : ConfigItem<T>(name, defaultValue, serde, normalizer = ValueNormalizer.Custom(clamp)) {
 
     init {
-        require(clamp(defaultValue) valueEquals defaultValue) { "Default value out of clamp range, please adjust the default value or clamp bounds" }
-    }
-
-    override fun setValue(value: T) {
-        super.setValue(clamp(value))
+        require(clamp(defaultValue) == defaultValue) { "Default value out of clamp range, please adjust the default value or clamp bounds" }
     }
 }
 

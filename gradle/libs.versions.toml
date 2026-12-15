@@ -6,7 +6,7 @@ kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.11.0"
 
 #other
-nebula = "0.4.0"
+nebula = "0.5.0"
 #compose
 composeMinecraft = "0.2.2"
 
