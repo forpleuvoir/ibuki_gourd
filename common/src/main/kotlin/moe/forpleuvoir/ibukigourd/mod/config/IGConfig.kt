@@ -141,6 +141,11 @@ object IGConfig : ClientModConfigManager(IbukiGourd.MOD_ID, "config") {
          */
         val hideActionKeyCode by configKeyCode("hide_action_key_code", Keyboard.LEFT_ALT)
 
+        /**
+         * 恢复全局键：按住时点击重置按钮，把该配置项从当前自定义档案中摘除（回落到全局）。缺省左 Shift。
+         */
+        val resetToGlobalKeyCode by configKeyCode("reset_to_global_key_code", Keyboard.LEFT_SHIFT)
+
         object Toast : ConfigGroup("toast") {
 
             /**

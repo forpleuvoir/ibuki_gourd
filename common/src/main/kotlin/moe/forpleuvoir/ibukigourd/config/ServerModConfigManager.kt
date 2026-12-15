@@ -1,5 +1,6 @@
 package moe.forpleuvoir.ibukigourd.config
 
+import moe.forpleuvoir.nebula.config.manager.component.localFileConfig
 import moe.forpleuvoir.nebula.config.persistence.ConfigPersistence
 import moe.forpleuvoir.nebula.config.persistence.yaml
 import net.minecraft.server.MinecraftServer
@@ -14,11 +15,17 @@ abstract class ServerModConfigManager(
 
     protected open lateinit var server: MinecraftServer
 
+    private var storageInstalled = false
+
     fun init(server: MinecraftServer) {
         this.server = server
-        init()
+        if (!storageInstalled) {
+            storageInstalled = true
+            localFileConfig({ configPath }, { persistence() })
+            init()
+        }
     }
 
-    override val configPath: Path get() = File(server.storageSource.levelDirectory.directoryName(), this@ServerModConfigManager.modId).toPath()
+    open val configPath: Path get() = File(server.storageSource.levelDirectory.directoryName(), modId).toPath()
 
 }

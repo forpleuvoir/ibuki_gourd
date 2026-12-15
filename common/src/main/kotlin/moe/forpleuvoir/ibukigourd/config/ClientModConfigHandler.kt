@@ -1,6 +1,7 @@
 package moe.forpleuvoir.ibukigourd.config
 
 import kotlinx.coroutines.runBlocking
+import moe.forpleuvoir.ibukigourd.config.profile.ClientConfigProfiles
 import moe.forpleuvoir.ibukigourd.event.events.client.ClientLifecycleEvent
 import moe.forpleuvoir.ibukigourd.util.logger
 import moe.forpleuvoir.nebula.common.api.Initializable
@@ -30,6 +31,7 @@ object ClientModConfigHandler : ModConfigHandler<ClientModConfigManager>, Initia
         log.info("init client mod config")
         managers.forEach { manager ->
             manager.init()
+            if (manager.sources.writeTarget == null) manager.sources.writeTarget = manager.globalSource
             log.info("[${manager.modId} - ${manager.name}]client config init")
             runBlocking {
                 runCatching {
@@ -38,8 +40,15 @@ object ClientModConfigHandler : ModConfigHandler<ClientModConfigManager>, Initia
                     manager.forceSave()
                     log.error("[${manager.modId}] client config load failed", it)
                 }
+                if (manager.globalSource.document != null) {
+                    manager.materialize(manager.globalSource, missingOnly = true)
+                    manager.saveDirty().forEach { (key, e) ->
+                        log.error("[${manager.modId}] client config save failed [$key]", e)
+                    }
+                }
             }
         }
+        ClientConfigProfiles.restore()
     }
 
     fun stop() {

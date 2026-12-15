@@ -27,7 +27,6 @@ object ServerModConfigHandler : ModConfigHandler<ServerModConfigManager>, Initia
 
     fun initManager(server: MinecraftServer) {
         log.info("init server mod config...")
-        configManagers.clear()
         managers.forEach { manager ->
             manager.init(server)
             log.info("[${manager.modId} - ${manager.name}]server config init")
@@ -39,7 +38,6 @@ object ServerModConfigHandler : ModConfigHandler<ServerModConfigManager>, Initia
                     log.error("[${manager.modId}] server config load failed", it)
                 }
             }
-            configManagers["${manager.modId} -> ${manager.name}"] = manager
         }
     }
 

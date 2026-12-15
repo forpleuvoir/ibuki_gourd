@@ -134,16 +134,19 @@ fun ConfigManagerWrapper(
             color = panelColor,
             sprite = SurfaceDefaults.embeddedPanel,
         ) {
-            ConfigGroupList(
-                pages = pages,
-                selected = selected,
-                onSelect = {
-                    selected = it
-                    // 结果区被搜索占着时，点分组要能看到这一页 —— 顺手把关键词清掉
-                    searchState.edit { replace(0, length, "") }
-                },
-                modifier = Modifier.fillMaxSize().padding(ConfigManagerDefaults.EmbedContentPadding),
-            )
+            Column(Modifier.fillMaxSize().padding(ConfigManagerDefaults.EmbedContentPadding)) {
+                ConfigGroupList(
+                    pages = pages,
+                    selected = selected,
+                    onSelect = {
+                        selected = it
+                        // 结果区被搜索占着时，点分组要能看到这一页 —— 顺手把关键词清掉
+                        searchState.edit { replace(0, length, "") }
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+                ConfigProfileSelector(modifier = Modifier.fillMaxWidth())
+            }
         }
         // 左列与右侧内容之间**不画分割线**：两块内嵌面板自带边框，再加一条线会显得脏
         Column(

@@ -11,4 +11,6 @@ object IGLang {
     val Input = InputLang
 
     val Theme = ThemeLang
+
+    val Profile = ProfileLang
 }

@@ -50,8 +50,15 @@ import moe.forpleuvoir.ibukigourd.ui.sokitsu.theme.SokitsuTheme
 import moe.forpleuvoir.ibukigourd.text.InlineStyleText
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.theme.resolve
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.tooltip.tooltip
+import moe.forpleuvoir.ibukigourd.config.profile.ClientConfigProfiles
+import moe.forpleuvoir.ibukigourd.config.profile.ProfileSelection
+import moe.forpleuvoir.ibukigourd.mod.config.IGConfig
+import moe.forpleuvoir.ibukigourd.ui.util.rememberKeyPressedState
 import moe.forpleuvoir.nebula.common.api.Resettable
+import moe.forpleuvoir.nebula.config.Config
 import moe.forpleuvoir.nebula.config.ConfigNode
+import moe.forpleuvoir.nebula.config.ValueOrigin
+import moe.forpleuvoir.nebula.config.origin
 
 /**
  * 配置行的布局参数与层级——用 CompositionLocal 提供，允许在子树内整体覆盖。
@@ -283,12 +290,24 @@ fun ResetButton(resettable: Resettable, onReset: () -> Unit = {}) {
     val rotation = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
+    val selection = ClientConfigProfiles.selection
+    val config = resettable as? Config<*>
+    val holdToGlobal = rememberKeyPressedState(IGConfig.Gui.resetToGlobalKeyCode)
+    val overridden = config != null && selection is ProfileSelection.Custom &&
+        config.origin == ValueOrigin.From(ClientConfigProfiles.PROFILE_KEY)
+    val resetToGlobal = holdToGlobal && overridden
+    val enabled = if (holdToGlobal && config != null) overridden else !isDefault
+
     val interactionSource = remember { MutableInteractionSource() }
 
     IconButton(
         contentPadding = ConfigControlDefaults.IconButtonPadding,
         onClick = {
-            resettable.resetDefault()
+            if (resetToGlobal) {
+                ClientConfigProfiles.inheritFromProfile(config)
+            } else {
+                resettable.resetDefault()
+            }
             onReset()
             scope.launch {
                 rotation.animateTo(
@@ -302,7 +321,7 @@ fun ResetButton(resettable: Resettable, onReset: () -> Unit = {}) {
             .tooltip(interactionSource = interactionSource) {
                 Text(IGLang.Misc.reset)
             },
-        enabled = !isDefault,
+        enabled = enabled,
     ) {
         Icon(
             icon = Icons.Reset,
