@@ -126,6 +126,15 @@ dependencies {
     jarJar(libs.composeMinecraft.neoforge)
 }
 
+/**
+ * compose-minecraft 的 common 产物元数据带 `io.github.mcgradleconventions.loader=common` 属性，
+ * 与 neoforge 消费方的 `loader=neoforge` 不匹配；本模块已直接依赖自包含的 compose 平台产物，
+ * 故排除经 `:common` 传递来的 compose-common 需求。
+ */
+configurations.configureEach {
+    exclude(group = "moe.forpleuvoir", module = "compose_minecraft-common-26.3")
+}
+
 /*
  * 模拟 Loom includeInternal：
  *
