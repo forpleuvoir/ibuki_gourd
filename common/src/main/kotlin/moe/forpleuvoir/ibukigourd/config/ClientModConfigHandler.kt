@@ -14,11 +14,22 @@ object ClientModConfigHandler : ModConfigHandler<ClientModConfigManager>, Initia
 
     private val configManagers = LinkedHashMap<String, ClientModConfigManager>()
 
+    private val profileScopes = LinkedHashSet<ConfigProfileScope>()
+
     override val managers: Iterable<ClientModConfigManager>
         get() = configManagers.values
 
     override fun register(manager: ClientModConfigManager) {
         configManagers["${manager.modId} -> ${manager.name}"] = manager
+    }
+
+    /**
+     * 显式登记一个作用域，随客户端启动流程调用 [ConfigProfileScope.restore]。
+     * 带 [ClientModConfigManager.profileScope] 的 manager 所属作用域会被自动收集，无需重复登记；
+     * 仅含 [moe.forpleuvoir.ibukigourd.config.profile.ProfileParticipant] 的作用域需要在此登记。
+     */
+    fun registerScope(scope: ConfigProfileScope) {
+        profileScopes += scope
     }
 
     override fun init() {
@@ -49,10 +60,10 @@ object ClientModConfigHandler : ModConfigHandler<ClientModConfigManager>, Initia
                 }
             }
         }
-        // 所有启用档案的作用域（含只登记了 participant 的 scope）统一恢复上次选择
+        // 已登记的作用域 + manager 所属作用域，统一恢复上次选择
         val scopes = LinkedHashSet<ConfigProfileScope>()
+        scopes += profileScopes
         managers.forEach { it.profileScope?.let(scopes::add) }
-        scopes += ConfigProfileScope.restorableScopes()
         scopes.forEach { scope ->
             runBlocking {
                 scope.restore().onFailure { log.error("[${scope.id}] profile restore failed", it) }

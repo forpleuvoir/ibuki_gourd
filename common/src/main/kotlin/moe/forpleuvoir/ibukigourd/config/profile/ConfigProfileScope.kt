@@ -29,7 +29,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.IdentityHashMap
 import java.util.Locale
-import java.util.concurrent.CopyOnWriteArrayList
 
 /** 当前生效的配置：全局，或某个自定义档案。 */
 sealed interface ProfileSelection {
@@ -58,7 +57,7 @@ sealed interface ProfileStart {
  * 契约：
  * - [ProfileSelection.Global] 表示该参与者的全局数据；[ProfileStart.Empty] 表示该档案下无参与者数据（等同回退全局）。
  * - 各方法都收到所属 scope，可用 [ConfigProfileScope.profileDir] 取得该档案的目录。
- * - 回调里抛出的异常或返回的失败都会中止切换并触发回滚。
+ * - 回调里抛出的异常或返回的失败都会中止切换并触发回滚（失败的参与者本身也会再收到一次 best-effort 的 `activate(current)` / `delete(profile)`）。
  */
 interface ProfileParticipant {
     /** 参与者标识（同一作用域内唯一）。 */
@@ -95,6 +94,8 @@ private suspend inline fun <T> catching(block: suspend () -> T): Result<T> = try
  *
  * 目录约定：`[rootDir]/profiles/[转义档案名]/[modId].[manager名].yml` 与 `[tokenFile]`（默认 `[rootDir]/selected-profile.txt`）。
  * 切换 / 新建 / 删除 / restore / refresh 均为挂起接口，内部用互斥锁串行化，可在任意线程调用，结果以 [Result] 返回。
+ * 客户端启动自动 restore 的范围：通过 `ClientModConfigHandler.registerScope(scope)` 显式登记的作用域，以及已登记 manager 的 `profileScope`。
+ * `onSelectionChanged` / `onAsyncError` 的回调都在互斥锁之外触发。
  *
  * @param id 作用域标识（日志用）
  * @param rootDir 作用域根目录（档案根 `profiles/` 与默认 token 都在它下面）
@@ -148,12 +149,14 @@ class ConfigProfileScope(
     /** 档案根目录：`[rootDir]/profiles`。 */
     val profilesDir: Path get() = rootDir.resolve("profiles")
 
-    init {
-        createdScopes += this
-    }
+    /** 是否已 [close]；关闭后不再接受晚注册的异步套用调度。 */
+    @Volatile
+    var closed: Boolean = false
+        private set
 
-    /** 取消内部异步作用域（晚注册套用等）。 */
+    /** 标记关闭并取消内部异步作用域（晚注册套用等）；已登记的选择 / 参与者状态保留。 */
     fun close() {
+        closed = true
         asyncScope.cancel()
     }
 
@@ -177,7 +180,7 @@ class ConfigProfileScope(
                 }
                 managers += manager
             }
-            schedule = restored
+            schedule = restored && !closed
         }
         if (schedule) scheduleManagerApply(manager)
     }
@@ -187,7 +190,7 @@ class ConfigProfileScope(
         var schedule: Boolean
         synchronized(stateLock) {
             if (participants.none { it.id == participant.id }) participants += participant
-            schedule = restored
+            schedule = restored && !closed
         }
         if (schedule) scheduleParticipantActivate(participant)
     }
@@ -271,61 +274,87 @@ class ConfigProfileScope(
 
     // ---------------------------------------------------------------- 选择状态
 
+    /** 一次切换的结果：对外的 Result + 需要通知的选择变化（选择变化在互斥锁外通知，避免监听器回入 scope 死锁）。 */
+    private class TransitionOutcome(
+        val result: Result<Unit>,
+        val changed: Pair<ProfileSelection, ProfileSelection>? = null,
+    )
+
+    private suspend fun transition(block: suspend () -> TransitionOutcome): Result<Unit> {
+        val outcome = mutex.withLock { block() }
+        outcome.changed?.let { notifySelectionChanged(it.first, it.second) }
+        return outcome.result
+    }
+
     /** 启动恢复：读 token 并按它初始化各参与者；不调用 saveCurrent。 */
-    suspend fun restore(): Result<Unit> = mutex.withLock {
-        if (restored) return@withLock Result.success(Unit)
-        refreshLocked()
-        val parsed = readToken()?.let(::parseToken)
-        val names = _profileNames.value
-        val target = when {
-            parsed is ProfileSelection.Custom && parsed.name !in names -> ProfileSelection.Global
-            parsed != null -> parsed
-            else -> ProfileSelection.Global
-        }
-        val managersBefore = managersSnapshot()
-        val participantsBefore = participantsSnapshot()
-        val result = applySelection(target, initial = true, persistToken = parsed != target)
-        synchronized(stateLock) { restored = true }
-        // restore 期间并发登记的新参与者：按当前选择补做一次套用
-        for (m in managersSnapshot()) {
-            if (managersBefore.none { it === m }) applyToManagerLocked(m)
-        }
-        for (p in participantsSnapshot()) {
-            if (participantsBefore.none { it.id == p.id }) {
-                catching { p.activate(this, _selection.value) }.getOrElse { Result.failure(it) }.onFailure {
-                    reportAsyncError(IllegalStateException("加载档案数据失败[${p.id}]", it))
+    suspend fun restore(): Result<Unit> {
+        var outcome: TransitionOutcome? = null
+        val lateErrors = mutableListOf<Throwable>()
+        val result = mutex.withLock {
+            if (restored) return@withLock Result.success(Unit)
+            refreshLocked()
+            val parsed = readToken()?.let(::parseToken)
+            val names = _profileNames.value
+            val target = when {
+                parsed is ProfileSelection.Custom && parsed.name !in names -> ProfileSelection.Global
+                parsed != null -> parsed
+                else -> ProfileSelection.Global
+            }
+            val managersBefore = managersSnapshot()
+            val participantsBefore = participantsSnapshot()
+            val o = applySelection(target, initial = true, persistToken = parsed != target)
+            outcome = o
+            // 与 restored = true 在同一把锁下捕获晚注册名单：之后 register() 会自行异步套用，避免双调
+            val lateManagers: List<ClientModConfigManager>
+            val lateParticipants: List<ProfileParticipant>
+            synchronized(stateLock) {
+                restored = true
+                lateManagers = managers.filter { m -> managersBefore.none { it === m } }
+                lateParticipants = participants.filter { p -> participantsBefore.none { it.id == p.id } }
+            }
+            val latest = _selection.value
+            for (m in lateManagers) {
+                applyToManagerLocked(m)?.let { lateErrors += it }
+            }
+            for (p in lateParticipants) {
+                catching { p.activate(this, latest) }.getOrElse { Result.failure(it) }.onFailure {
+                    lateErrors += IllegalStateException("加载档案数据失败[${p.id}]", it)
                 }
             }
+            o.result
         }
-        result
+        outcome?.changed?.let { notifySelectionChanged(it.first, it.second) }
+        lateErrors.forEach { reportAsyncError(it) }
+        return result
     }
 
     /** 切到全局。 */
-    suspend fun selectGlobal(): Result<Unit> = mutex.withLock {
+    suspend fun selectGlobal(): Result<Unit> = transition {
         applySelection(ProfileSelection.Global, initial = false, persistToken = true)
     }
 
     /** 切到某自定义档案（先刷新并确认档案目录真实存在）。 */
-    suspend fun selectProfile(name: String): Result<Unit> = mutex.withLock {
+    suspend fun selectProfile(name: String): Result<Unit> = transition {
         refreshLocked()
         val exists = withContext(Dispatchers.IO) { Files.isDirectory(profileDir(name)) }
         if (name !in _profileNames.value || !exists) {
-            return@withLock Result.failure(IllegalArgumentException("档案不存在：$name"))
+            TransitionOutcome(Result.failure(IllegalArgumentException("档案不存在：$name")))
+        } else {
+            applySelection(ProfileSelection.Custom(name), initial = false, persistToken = true)
         }
-        applySelection(ProfileSelection.Custom(name), initial = false, persistToken = true)
     }
 
     /**
      * 切换选择：prepare（保存当前 + 预载新层）→ commit（先提交 manager 层栈，再激活参与者）→ 失败回滚。
-     * 任一步失败返回错误并保持切换前状态。
+     * 任一步失败返回错误并保持切换前状态。返回的 [TransitionOutcome.changed] 由调用方在互斥锁外通知。
      */
-    private suspend fun applySelection(target: ProfileSelection, initial: Boolean, persistToken: Boolean): Result<Unit> {
+    private suspend fun applySelection(target: ProfileSelection, initial: Boolean, persistToken: Boolean): TransitionOutcome {
         val current = _selection.value
         if (!initial && target == current) {
             val tokenError = if (persistToken) writeToken(tokenOf(target)).exceptionOrNull() else null
             return if (tokenError != null) {
-                Result.failure(IllegalStateException("写入选择记录失败：$tokenFile", tokenError))
-            } else Result.success(Unit)
+                TransitionOutcome(Result.failure(IllegalStateException("写入选择记录失败：$tokenFile", tokenError)))
+            } else TransitionOutcome(Result.success(Unit))
         }
 
         val managersSnapshot = managersSnapshot()
@@ -335,14 +364,18 @@ class ConfigProfileScope(
         if (!initial) {
             for (p in participantsSnapshot) {
                 val r = catching { p.saveCurrent(this) }.getOrElse { Result.failure(it) }
-                if (r.isFailure) return Result.failure(IllegalStateException("保存档案数据失败[${p.id}]", r.exceptionOrNull()))
+                if (r.isFailure) {
+                    return TransitionOutcome(Result.failure(IllegalStateException("保存档案数据失败[${p.id}]", r.exceptionOrNull())))
+                }
             }
             for (m in managersSnapshot) {
                 if (m.sources[GLOBAL_KEY] == null) continue
                 val failures = catching { m.saveDirty() }.getOrElse { mapOf("save" to it) }
                 if (failures.isNotEmpty()) {
                     val first = failures.entries.first()
-                    return Result.failure(IllegalStateException("保存配置层失败[${m.modId}/${m.name}:${first.key}]", first.value))
+                    return TransitionOutcome(
+                        Result.failure(IllegalStateException("保存配置层失败[${m.modId}/${m.name}:${first.key}]", first.value))
+                    )
                 }
             }
         }
@@ -353,7 +386,9 @@ class ConfigProfileScope(
             for (m in managersSnapshot) {
                 if (m.sources[GLOBAL_KEY] == null) continue
                 val r = loadProfileSource(m, target.name)
-                if (r.isFailure) return Result.failure(r.exceptionOrNull() ?: IllegalStateException("加载档案[${target.name}]失败"))
+                if (r.isFailure) {
+                    return TransitionOutcome(Result.failure(r.exceptionOrNull() ?: IllegalStateException("加载档案[${target.name}]失败")))
+                }
                 prepared[m] = r.getOrThrow()
             }
         }
@@ -366,16 +401,21 @@ class ConfigProfileScope(
         try {
             for (m in managersSnapshot) commitManager(m, target, prepared[m])
         } catch (e: Throwable) {
-            rollbackManagers(managersSnapshot, current, previousMounted)
-            return Result.failure(IllegalStateException("切换配置档案失败", e))
+            val rollbackErrors = mutableListOf<Throwable>()
+            rollbackManagers(managersSnapshot, current, previousMounted, rollbackErrors)
+            val failure = IllegalStateException("切换配置档案失败", e)
+            rollbackErrors.forEach { failure.addSuppressed(it) }
+            return TransitionOutcome(Result.failure(failure))
         }
 
-        // ---- commit 2：激活非配置参与者；失败则回滚参与者与 manager 层栈
+        // ---- commit 2：激活非配置参与者；失败则回滚（含失败者本身）与 manager 层栈
         val activated = mutableListOf<ProfileParticipant>()
+        var failedParticipant: ProfileParticipant? = null
         var failure: Throwable? = null
         for (p in participantsSnapshot) {
             val r = catching { p.activate(this, target) }.getOrElse { Result.failure(it) }
             if (r.isFailure) {
+                failedParticipant = p
                 failure = IllegalStateException("加载档案数据失败[${p.id}]", r.exceptionOrNull())
                 break
             }
@@ -386,30 +426,35 @@ class ConfigProfileScope(
             for (q in activated.asReversed()) {
                 catching { q.activate(this, current) }.getOrElse { Result.failure(it) }.onFailure { rollbackErrors += it }
             }
-            rollbackManagers(managersSnapshot, current, previousMounted)
-            rollbackErrors.firstOrNull()?.let { failure.addSuppressed(it) }
-            return Result.failure(failure)
+            // 失败者本身可能已部分改动数据：同样做 best-effort 回滚
+            failedParticipant?.let { p ->
+                catching { p.activate(this, current) }.getOrElse { Result.failure(it) }.onFailure { rollbackErrors += it }
+            }
+            rollbackManagers(managersSnapshot, current, previousMounted, rollbackErrors)
+            rollbackErrors.forEach { failure.addSuppressed(it) }
+            return TransitionOutcome(Result.failure(failure))
         }
 
         _selection.value = target
         if (target is ProfileSelection.Custom) lastProfileName = target.name
 
         val tokenFailure = if (persistToken) writeToken(tokenOf(target)).exceptionOrNull() else null
-        if (current != target) notifySelectionChanged(current, target)
+        val changed = if (current != target) current to target else null
 
         return if (tokenFailure != null) {
-            Result.failure(IllegalStateException("选择已切换，但写入选择记录失败：$tokenFile", tokenFailure))
-        } else Result.success(Unit)
+            TransitionOutcome(IllegalStateException("选择已切换，但写入选择记录失败：$tokenFile", tokenFailure).let { Result.failure(it) }, changed)
+        } else TransitionOutcome(Result.success(Unit), changed)
     }
 
     private fun rollbackManagers(
         managersSnapshot: List<ClientModConfigManager>,
         current: ProfileSelection,
         previousMounted: IdentityHashMap<ClientModConfigManager, LocalFileSource>,
+        errors: MutableList<Throwable>,
     ) {
         for (m in managersSnapshot) {
             val old = previousMounted[m]
-            runCatching { commitManager(m, current, old) }
+            runCatching { commitManager(m, current, old) }.onFailure { errors += it }
         }
     }
 
@@ -444,7 +489,7 @@ class ConfigProfileScope(
 
     // ---------------------------------------------------------------- 新建 / 删除
 
-    /** 新建自定义档案（不切换选择）；名称非法 / 重名 / 任一步写入失败时返回错误并回滚。 */
+    /** 新建自定义档案（不切换选择）；名称非法 / 重名 / 任一步失败时返回错误并回滚（含失败参与者本身）。 */
     suspend fun createProfile(name: String, start: ProfileStart): Result<Unit> = mutex.withLock {
         refreshLocked()
         val trimmed = name.trim()
@@ -454,78 +499,90 @@ class ConfigProfileScope(
         val participantsSnapshot = participantsSnapshot()
         val dir = profileDir(trimmed)
         val createdParticipants = mutableListOf<ProfileParticipant>()
+        val rollbackErrors = mutableListOf<Throwable>()
 
-        suspend fun rollback() {
-            for (p in createdParticipants.asReversed()) catching { p.delete(this, trimmed) }
-            catching { withContext(Dispatchers.IO) { dir.toFile().deleteRecursively() } }
+        suspend fun rollback(failedParticipant: ProfileParticipant? = null) {
+            failedParticipant?.let { p ->
+                catching { p.delete(this, trimmed) }.onFailure { rollbackErrors += it }
+            }
+            for (p in createdParticipants.asReversed()) {
+                catching { p.delete(this, trimmed) }.onFailure { rollbackErrors += it }
+            }
+            catching { withContext(Dispatchers.IO) { dir.toFile().deleteRecursively() } }.onFailure { rollbackErrors += it }
+        }
+
+        suspend fun fail(message: String, cause: Throwable?, failedParticipant: ProfileParticipant? = null): Result<Unit> {
+            rollback(failedParticipant)
+            val failure = IllegalStateException(message, cause)
+            rollbackErrors.forEach { failure.addSuppressed(it) }
+            return Result.failure(failure)
         }
 
         // 1) 配置树文档
         if (start != ProfileStart.Empty) {
             for (m in managersSnapshot) {
                 val doc = catching { buildDocument(m, start) }.getOrElse {
-                    rollback()
-                    return Result.failure(IllegalStateException("生成档案起始内容失败[${m.modId}/${m.name}]", it))
+                    return fail("生成档案起始内容失败[${m.modId}/${m.name}]", it)
                 }
                 catching { m.writeProfileDocument(dir, doc) }.onFailure {
-                    rollback()
-                    return Result.failure(IllegalStateException("写入档案配置失败[${m.modId}/${m.name}]", it))
+                    return fail("写入档案配置失败[${m.modId}/${m.name}]", it)
                 }
             }
         }
         catching { withContext(Dispatchers.IO) { Files.createDirectories(dir) } }.onFailure {
-            rollback()
-            return Result.failure(IllegalStateException("创建档案目录失败：$dir", it))
+            return fail("创建档案目录失败：$dir", it)
         }
 
         // 2) 其他参与者
         for (p in participantsSnapshot) {
             val r = catching { p.create(this, trimmed, start) }.getOrElse { Result.failure(it) }
-            if (r.isFailure) {
-                rollback()
-                return Result.failure(IllegalStateException("创建档案数据失败[${p.id}]", r.exceptionOrNull()))
-            }
+            if (r.isFailure) return fail("创建档案数据失败[${p.id}]", r.exceptionOrNull(), p)
             createdParticipants += p
         }
 
         refreshLocked()
         if (trimmed !in _profileNames.value) {
-            rollback()
-            return Result.failure(IllegalStateException("档案创建后未出现在档案列表中：$trimmed"))
+            return fail("档案创建后未出现在档案列表中：$trimmed", null)
         }
         Result.success(Unit)
     }
 
     /** 删除自定义档案；若正在使用则先切回全局（切换失败则中止删除），删除失败如实返回错误。 */
-    suspend fun deleteProfile(name: String): Result<Unit> = mutex.withLock {
-        refreshLocked()
-        if (name !in _profileNames.value) {
-            return@withLock Result.failure(IllegalArgumentException("档案不存在：$name"))
-        }
-
-        if (_selection.value == ProfileSelection.Custom(name)) {
-            val switched = applySelection(ProfileSelection.Global, initial = false, persistToken = true)
-            if (switched.isFailure) return@withLock switched
-        }
-
-        val errors = mutableListOf<Pair<String, Throwable>>()
-        for (p in participantsSnapshot()) {
-            val r = catching { p.delete(this, name) }.getOrElse { Result.failure(it) }
-            if (r.isFailure) errors += p.id to (r.exceptionOrNull() ?: IllegalStateException("delete failed"))
-        }
-        val dir = profileDir(name)
-        catching {
-            withContext(Dispatchers.IO) {
-                if (Files.exists(dir)) {
-                    val deleted = dir.toFile().deleteRecursively()
-                    if (!deleted && Files.exists(dir)) error("删除目录失败：$dir")
-                }
+    suspend fun deleteProfile(name: String): Result<Unit> {
+        var switched: Pair<ProfileSelection, ProfileSelection>? = null
+        val result = mutex.withLock {
+            refreshLocked()
+            if (name !in _profileNames.value) {
+                return@withLock Result.failure(IllegalArgumentException("档案不存在：$name"))
             }
-        }.onFailure { errors += "profiles" to it }
-        refreshLocked()
-        if (errors.isNotEmpty()) {
-            Result.failure(IllegalStateException("删除档案失败：${errors.joinToString { it.first }}", errors.first().second))
-        } else Result.success(Unit)
+
+            if (_selection.value == ProfileSelection.Custom(name)) {
+                val outcome = applySelection(ProfileSelection.Global, initial = false, persistToken = true)
+                if (outcome.result.isFailure) return@withLock outcome.result
+                switched = outcome.changed
+            }
+
+            val errors = mutableListOf<Pair<String, Throwable>>()
+            for (p in participantsSnapshot()) {
+                val r = catching { p.delete(this, name) }.getOrElse { Result.failure(it) }
+                if (r.isFailure) errors += p.id to (r.exceptionOrNull() ?: IllegalStateException("delete failed"))
+            }
+            val dir = profileDir(name)
+            catching {
+                withContext(Dispatchers.IO) {
+                    if (Files.exists(dir)) {
+                        val deleted = dir.toFile().deleteRecursively()
+                        if (!deleted && Files.exists(dir)) error("删除目录失败：$dir")
+                    }
+                }
+            }.onFailure { errors += "profiles" to it }
+            refreshLocked()
+            if (errors.isNotEmpty()) {
+                Result.failure(IllegalStateException("删除档案失败：${errors.joinToString { it.first }}", errors.first().second))
+            } else Result.success(Unit)
+        }
+        switched?.let { notifySelectionChanged(it.first, it.second) }
+        return result
     }
 
     private fun validateNewName(name: String, existing: List<String>): Result<Unit> {
@@ -575,32 +632,42 @@ class ConfigProfileScope(
     // ---------------------------------------------------------------- 晚注册套用
 
     private fun scheduleManagerApply(manager: ClientModConfigManager) {
-        asyncScope.launch { mutex.withLock { applyToManagerLocked(manager) } }
+        if (closed) return
+        asyncScope.launch {
+            val error = mutex.withLock { applyToManagerLocked(manager) }
+            if (error != null) reportAsyncError(error)
+        }
     }
 
-    private suspend fun applyToManagerLocked(manager: ClientModConfigManager) {
-        if (manager.sources[GLOBAL_KEY] == null) return
+    /**
+     * 把当前选择套用到单个晚注册 manager。
+     * manager 尚未 `init()`（global 层不在栈里）时返回 null，等待其 `init()` 后再次登记时套用。
+     * @return 需要上报的错误，null 表示成功或等待 init
+     */
+    private suspend fun applyToManagerLocked(manager: ClientModConfigManager): Throwable? {
+        if (manager.sources[GLOBAL_KEY] == null) {
+            log.warn("[{}] manager [{}/{}] 尚未 init，档案选择在其 init() 后应用", id, manager.modId, manager.name)
+            return null
+        }
         val target = _selection.value
         if (target is ProfileSelection.Custom) {
             val r = loadProfileSource(manager, target.name)
-            if (r.isFailure) {
-                reportAsyncError(r.exceptionOrNull() ?: IllegalStateException("加载档案[${target.name}]失败"))
-                return
-            }
+            if (r.isFailure) return r.exceptionOrNull() ?: IllegalStateException("加载档案[${target.name}]失败")
             commitManager(manager, target, r.getOrThrow())
         } else {
             commitManager(manager, target, null)
         }
+        return null
     }
 
     private fun scheduleParticipantActivate(participant: ProfileParticipant) {
+        if (closed) return
         asyncScope.launch {
-            mutex.withLock {
+            val error = mutex.withLock {
                 val target = _selection.value
-                catching { participant.activate(this@ConfigProfileScope, target) }.getOrElse { Result.failure(it) }.onFailure {
-                    reportAsyncError(IllegalStateException("加载档案数据失败[${participant.id}]", it))
-                }
+                catching { participant.activate(this@ConfigProfileScope, target) }.getOrElse { Result.failure(it) }.exceptionOrNull()
             }
+            if (error != null) reportAsyncError(IllegalStateException("加载档案数据失败[${participant.id}]", error))
         }
     }
 
@@ -672,13 +739,6 @@ class ConfigProfileScope(
                 add("COM$i")
                 add("LPT$i")
             }
-        }
-
-        private val createdScopes = CopyOnWriteArrayList<ConfigProfileScope>()
-
-        /** 已创建且至少登记了一个参与者的作用域（供客户端启动时统一恢复，含仅登记了 participant 的 scope）。 */
-        internal fun restorableScopes(): List<ConfigProfileScope> = createdScopes.filter { scope ->
-            synchronized(scope.stateLock) { scope.managers.isNotEmpty() || scope.participants.isNotEmpty() }
         }
     }
 }

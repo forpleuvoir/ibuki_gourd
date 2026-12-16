@@ -71,7 +71,6 @@ class ConfigProfileScopeTest {
         val manager = TestManager("modx", "config", null, dir)
         assertNull(manager.profileScope)
         initAndLoad(manager)
-        assertTrue(ConfigProfileScope.restorableScopes().none { it === scope })
         assertFalse(Files.exists(scope.profilesDir))
         assertFalse(Files.exists(scope.tokenFile))
     }
@@ -217,11 +216,51 @@ class ConfigProfileScopeTest {
         assertEquals(ProfileSelection.Global, scope.selection.value)
         assertEquals(0, manager.countConfig.getValue())
         assertNull(scope.activeProfileSource(manager))
-        // 回滚时对 participant 重新 activate(Global)
-        val activateGlobalCalls = synchronized(calls) { calls.count { it == "activate:Global" } }
-        assertTrue(activateGlobalCalls >= 2, "expected rollback activate(Global), calls=$calls")
+        // 回滚：已激活者 + 失败的 participant 本身都重新 activate(Global)
+        // 调用序列：restore→Global(1)、切 P→P、切 Global(2)、失败的 P→Custom(P)+失败者回滚 Global(3)
+        val snapshot = synchronized(calls) { calls.toList() }
+        assertEquals(3, snapshot.count { it == "activate:Global" }, "calls=$snapshot")
+        assertEquals("activate:Global", snapshot.last(), "calls=$snapshot")
     }
 
+    // ---------------------------------------------------------------- 5b. createProfile 失败回滚
+
+    @Test
+    fun `createProfile failure rolls back the failed participant itself and earlier ones`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("create-rollback", tempDir("cr-"))
+        val manager = TestManager("moda", "config", scope, tempDir("cr-global-"))
+        initAndLoad(manager)
+        val deleted = mutableListOf<String>()
+        var failCreate = false
+        fun participant(id: String) = object : ProfileParticipant {
+            override val id = id
+            override suspend fun saveCurrent(scope: ConfigProfileScope) = Result.success(Unit)
+            override suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection) = Result.success(Unit)
+            override suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart): Result<Unit> =
+                if (failCreate && id == "second") Result.failure(IllegalStateException("create-boom")) else Result.success(Unit)
+
+            override suspend fun delete(scope: ConfigProfileScope, profile: String): Result<Unit> {
+                synchronized(deleted) { deleted.add("$id:$profile") }
+                if (id == "second") throw IllegalStateException("rollback-boom")
+                return Result.success(Unit)
+            }
+        }
+        scope.register(participant("first"))
+        scope.register(participant("second"))
+        assertTrue(scope.restore().isSuccess)
+        failCreate = true
+
+        val r = scope.createProfile("P", ProfileStart.Empty)
+        assertTrue(r.isFailure)
+        // 失败者本身先 delete，再回滚之前 create 成功的参与者
+        assertEquals(listOf("second:P", "first:P"), synchronized(deleted) { deleted.toList() })
+        // 回滚错误作为 suppressed 附在主错误上
+        val failure = r.exceptionOrNull()
+        assertNotNull(failure)
+        assertTrue(failure.suppressed.any { it.message == "rollback-boom" }, "suppressed=${failure.suppressed.toList()}")
+        assertFalse(Files.exists(scope.profileDir("P")))
+        assertTrue("P" !in scope.profileNames.value)
+    }
     // ---------------------------------------------------------------- 6. 幽灵档案（缓存残留）
 
     @Test
