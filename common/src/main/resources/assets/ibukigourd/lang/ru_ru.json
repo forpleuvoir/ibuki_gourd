@@ -59,6 +59,7 @@
   "ibukigourd.misc.paste": "Вставить",
   "ibukigourd.misc.select_all": "Выбрать всё",
   "ibukigourd.misc.reset": "Сбросить",
+  "ibukigourd.misc.reset_to_global": "Удалить этот пункт из текущего профиля и вернуть глобальное значение (только переопределённые профилем)",
   "ibukigourd.misc.confirm": "Подтвердить",
   "ibukigourd.misc.cancel": "Отмена",
   "ibukigourd.misc.switch.on": "Вкл",
@@ -205,9 +206,10 @@
   "ibukigourd.profile.dialog_title": "Select custom profile",
   "ibukigourd.profile.none": "No custom profiles",
   "ibukigourd.profile.create": "New…",
+  "ibukigourd.profile.create_title": "Новый профиль",
   "ibukigourd.profile.name": "Name",
   "ibukigourd.profile.name_hint": "Enter profile name",
-  "ibukigourd.profile.start_from": "Start from",
+  "ibukigourd.profile.start_from": "Настройка источника",
   "ibukigourd.profile.start_defaults": "Defaults",
   "ibukigourd.profile.start_global": "Global",
   "ibukigourd.profile.start_other": "Other profile",
@@ -215,5 +217,6 @@
   "ibukigourd.profile.start_copy_global": "Full copy of global config",
   "ibukigourd.profile.start_delta": "Delta",
   "ibukigourd.profile.start_merged": "Full (merged with global)",
-  "ibukigourd.profile.create_action": "Create"
+  "ibukigourd.profile.create_action": "Create",
+  "ibukigourd.profile.source_title": "Выберите источник"
 }

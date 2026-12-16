@@ -341,7 +341,7 @@ fun ResetButton(resettable: Resettable, onReset: () -> Unit = {}) {
         modifier = Modifier
             .hoverable(interactionSource)
             .tooltip(interactionSource = interactionSource) {
-                Text(IGLang.Misc.reset)
+                Text(if (holdToGlobal) IGLang.Misc.resetToGlobal else IGLang.Misc.reset)
             },
         enabled = enabled,
     ) {

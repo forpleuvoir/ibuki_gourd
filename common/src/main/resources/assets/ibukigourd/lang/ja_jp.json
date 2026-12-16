@@ -59,6 +59,7 @@
   "ibukigourd.misc.paste": "ペースト",
   "ibukigourd.misc.select_all": "すべて選択",
   "ibukigourd.misc.reset": "リセット",
+  "ibukigourd.misc.reset_to_global": "この項目を現在のプロファイルから削除してグローバルに戻す（プロファイルで上書きされた項目のみ）",
   "ibukigourd.misc.confirm": "確認",
   "ibukigourd.misc.cancel": "キャンセル",
   "ibukigourd.misc.switch.on": "オン",
@@ -205,9 +206,10 @@
   "ibukigourd.profile.dialog_title": "Select custom profile",
   "ibukigourd.profile.none": "No custom profiles",
   "ibukigourd.profile.create": "New…",
+  "ibukigourd.profile.create_title": "プロファイルを作成",
   "ibukigourd.profile.name": "Name",
   "ibukigourd.profile.name_hint": "Enter profile name",
-  "ibukigourd.profile.start_from": "Start from",
+  "ibukigourd.profile.start_from": "ソース設定",
   "ibukigourd.profile.start_defaults": "Defaults",
   "ibukigourd.profile.start_global": "Global",
   "ibukigourd.profile.start_other": "Other profile",
@@ -215,5 +217,6 @@
   "ibukigourd.profile.start_copy_global": "Full copy of global config",
   "ibukigourd.profile.start_delta": "Delta",
   "ibukigourd.profile.start_merged": "Full (merged with global)",
-  "ibukigourd.profile.create_action": "Create"
+  "ibukigourd.profile.create_action": "Create",
+  "ibukigourd.profile.source_title": "ソースを選択"
 }

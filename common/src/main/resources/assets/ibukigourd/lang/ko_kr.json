@@ -59,6 +59,7 @@
   "ibukigourd.misc.paste": "붙여넣기",
   "ibukigourd.misc.select_all": "전체 선택",
   "ibukigourd.misc.reset": "초기화",
+  "ibukigourd.misc.reset_to_global": "이 항목을 현재 프로필에서 제거하고 전역으로 되돌림(프로필에서 덮어쓴 항목만)",
   "ibukigourd.misc.confirm": "확인",
   "ibukigourd.misc.cancel": "취소",
   "ibukigourd.misc.switch.on": "켜짐",
@@ -205,9 +206,10 @@
   "ibukigourd.profile.dialog_title": "Select custom profile",
   "ibukigourd.profile.none": "No custom profiles",
   "ibukigourd.profile.create": "New…",
+  "ibukigourd.profile.create_title": "프로필 만들기",
   "ibukigourd.profile.name": "Name",
   "ibukigourd.profile.name_hint": "Enter profile name",
-  "ibukigourd.profile.start_from": "Start from",
+  "ibukigourd.profile.start_from": "소스 설정",
   "ibukigourd.profile.start_defaults": "Defaults",
   "ibukigourd.profile.start_global": "Global",
   "ibukigourd.profile.start_other": "Other profile",
@@ -215,5 +217,6 @@
   "ibukigourd.profile.start_copy_global": "Full copy of global config",
   "ibukigourd.profile.start_delta": "Delta",
   "ibukigourd.profile.start_merged": "Full (merged with global)",
-  "ibukigourd.profile.create_action": "Create"
+  "ibukigourd.profile.create_action": "Create",
+  "ibukigourd.profile.source_title": "원본 선택"
 }

@@ -50,27 +50,91 @@ sealed interface ProfileStart {
     data class FromProfileMerged(val source: String) : ProfileStart
 }
 
+/** 创建选项 / 选项组里的显示文案：字面文本或翻译键（+参数）。 */
+sealed interface ProfileText {
+    /** 字面文本。 */
+    data class Literal(val text: String) : ProfileText
+
+    /** 翻译键与可选参数，由 UI 按当前语言渲染。 */
+    data class Translatable(val key: String, val args: List<Any> = emptyList()) : ProfileText
+}
+
+/**
+ * 新建档案时某参与者的一个初始内容选项；语义（复制 / 空 / 其他）由参与者自己解释。
+ *
+ * @property id 选项标识（同一参与者内唯一），原样回传到 [ProfileCreateChoice.optionId]
+ * @property label 选项显示文案
+ * @property needsSource 选中该选项时是否还需要选择来源：`Global` = 该参与者的全局数据，`Custom(name)` = 某已有档案中该参与者的数据
+ */
+data class ProfileCreateOption(
+    val id: String,
+    val label: ProfileText,
+    val needsSource: Boolean = false,
+)
+
+/**
+ * 参与者声明的新建档案选项组：一组互斥选项，第一个为表单默认选中。
+ *
+ * @property title 新建表单中该组的标题
+ * @property options 互斥选项（非空）
+ */
+data class ProfileCreateOptionGroup(
+    val title: ProfileText,
+    val options: List<ProfileCreateOption>,
+)
+
+/** 新建表单的渲染条目：参与者 id 与它声明的 [ProfileCreateOptionGroup]。 */
+data class ProfileCreateOptionEntry(
+    val participantId: String,
+    val group: ProfileCreateOptionGroup,
+)
+
+/**
+ * 新建档案时传给 [ProfileParticipant.create] 的选择结果。
+ *
+ * @property optionId 选中的 [ProfileCreateOption.id]
+ * @property source 选中来源（仅 `needsSource = true` 的选项有值）
+ */
+data class ProfileCreateChoice(
+    val optionId: String,
+    val source: ProfileSelection? = null,
+)
+
 /**
  * 非配置树数据的档案参与者：与 [ClientModConfigManager] 一起加入同一个 [ConfigProfileScope]，
  * 随选择切换同步保存 / 加载 / 新建 / 删除自己的数据。
  *
+ * 数据模型由参与者自己定义（可以是每档案一份独立快照，不必是「全局 + 档案覆盖层」的层栈）；scope 只负责在
+ * 切换 / 新建 / 删除时调用对应方法。
+ *
  * 契约：
- * - [ProfileSelection.Global] 表示该参与者的全局数据；[ProfileStart.Empty] 表示该档案下无参与者数据（等同回退全局）。
+ * - [ProfileSelection.Global] 表示该参与者的全局数据，[ProfileSelection.Custom] 表示某档案的数据。
+ * - [createOptions] 声明新建档案时的选项组；新建表单按它渲染，选定结果经 [ProfileCreateChoice] 传给 [create]。
+ *   选项语义（复制 / 空 / 其他）完全由参与者解释；`choice == null` 表示调用方未提供选择，参与者应采用自己的默认初始内容。
  * - 各方法都收到所属 scope，可用 [ConfigProfileScope.profileDir] 取得该档案的目录。
- * - 回调里抛出的异常或返回的失败都会中止切换并触发回滚（失败的参与者本身也会再收到一次 best-effort 的 `activate(current)` / `delete(profile)`）。
+ * - 回调里抛出的异常或返回的失败都会中止操作并触发回滚（失败的参与者本身也会再收到一次 best-effort 的 `activate(current)` / `delete(profile)`）。
  */
 interface ProfileParticipant {
     /** 参与者标识（同一作用域内唯一）。 */
     val id: String
 
+    /**
+     * 新建档案时该参与者的选项组；返回 null 或空 `options` 表示不在新建表单中出现（[create] 收到 `choice == null`）。
+     * 应在表单渲染时可快速返回，不应做耗时 IO。
+     */
+    fun createOptions(): ProfileCreateOptionGroup? = null
+
     /** 切出当前档案前保存当前数据。 */
     suspend fun saveCurrent(scope: ConfigProfileScope): Result<Unit>
 
-    /** 切入目标后加载对应数据；[ProfileSelection.Global] 表示全局数据。 */
+    /** 切入目标后加载对应数据；[ProfileSelection.Global] 表示该参与者的全局数据。 */
     suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection): Result<Unit>
 
-    /** 新建档案时的起始内容（由 [start] 决定）；空档案可返回成功不做事。 */
-    suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart): Result<Unit>
+    /**
+     * 按 [choice] 初始化新档案的参与者数据；[choice] 为 null 表示未提供选择，参与者采用自己的默认初始内容。
+     * 失败时 scope 会回滚已写入内容（并再次调用本参与者的 [delete]）。
+     */
+    suspend fun create(scope: ConfigProfileScope, profile: String, choice: ProfileCreateChoice?): Result<Unit>
 
     /** 删除档案对应的数据。 */
     suspend fun delete(scope: ConfigProfileScope, profile: String): Result<Unit>
@@ -210,6 +274,13 @@ class ConfigProfileScope(
     private fun managersSnapshot(): List<ClientModConfigManager> = synchronized(stateLock) { managers.toList() }
 
     private fun participantsSnapshot(): List<ProfileParticipant> = synchronized(stateLock) { participants.toList() }
+
+    /** 已登记参与者的非空新建选项组（按登记顺序），供新建表单渲染。未声明选项的参与者不出现。 */
+    fun createOptionEntries(): List<ProfileCreateOptionEntry> =
+        participantsSnapshot().mapNotNull { p ->
+            val group = runCatching { p.createOptions() }.getOrNull() ?: return@mapNotNull null
+            if (group.options.isEmpty()) null else ProfileCreateOptionEntry(p.id, group)
+        }
 
     // ---------------------------------------------------------------- 目录 / 名称
 
@@ -489,14 +560,49 @@ class ConfigProfileScope(
 
     // ---------------------------------------------------------------- 新建 / 删除
 
-    /** 新建自定义档案（不切换选择）；名称非法 / 重名 / 任一步失败时返回错误并回滚（含失败参与者本身）。 */
-    suspend fun createProfile(name: String, start: ProfileStart): Result<Unit> = mutex.withLock {
+    /**
+     * 新建自定义档案（不切换选择）；配置树用 [start] 决定起始内容，参与者未提供选择（收到 `choice == null`）。
+     * 名称非法 / 重名 / 任一步失败时返回错误并回滚（含失败参与者本身）。
+     */
+    suspend fun createProfile(name: String, start: ProfileStart): Result<Unit> =
+        createProfile(name, start, emptyMap())
+
+    /**
+     * 新建自定义档案（不切换选择）。
+     *
+     * @param start 配置树的起始来源（[ProfileStart.Empty] 表示配置树不写条目、全部继承全局）
+     * @param participantChoices 按参与者 id 给出的创建选择；未给出的参与者 [ProfileParticipant.create] 收到 null
+     */
+    suspend fun createProfile(
+        name: String,
+        start: ProfileStart,
+        participantChoices: Map<String, ProfileCreateChoice>,
+    ): Result<Unit> = mutex.withLock {
         refreshLocked()
         val trimmed = name.trim()
         validateNewName(trimmed, _profileNames.value).exceptionOrNull()?.let { return Result.failure(it) }
 
         val managersSnapshot = managersSnapshot()
         val participantsSnapshot = participantsSnapshot()
+
+        // 校验各参与者给出的选择（声明了选项的参与者才校验选项 id / 来源）
+        for (p in participantsSnapshot) {
+            val choice = participantChoices[p.id] ?: continue
+            val group = catching { p.createOptions() }.getOrElse {
+                return Result.failure(IllegalStateException("读取参与者[${p.id}]创建选项失败", it))
+            } ?: continue
+            if (group.options.isEmpty()) continue
+            val option = group.options.firstOrNull { it.id == choice.optionId }
+                ?: return Result.failure(IllegalArgumentException("参与者[${p.id}]没有创建选项：${choice.optionId}"))
+            if (option.needsSource) {
+                val source = choice.source
+                    ?: return Result.failure(IllegalArgumentException("参与者[${p.id}]的选项[${option.id}]需要指定来源"))
+                if (source is ProfileSelection.Custom && source.name !in _profileNames.value) {
+                    return Result.failure(IllegalArgumentException("来源档案不存在：${source.name}"))
+                }
+            }
+        }
+
         val dir = profileDir(trimmed)
         val createdParticipants = mutableListOf<ProfileParticipant>()
         val rollbackErrors = mutableListOf<Throwable>()
@@ -533,9 +639,9 @@ class ConfigProfileScope(
             return fail("创建档案目录失败：$dir", it)
         }
 
-        // 2) 其他参与者
+        // 2) 其他参与者：各自按传入的选择初始化
         for (p in participantsSnapshot) {
-            val r = catching { p.create(this, trimmed, start) }.getOrElse { Result.failure(it) }
+            val r = catching { p.create(this, trimmed, participantChoices[p.id]) }.getOrElse { Result.failure(it) }
             if (r.isFailure) return fail("创建档案数据失败[${p.id}]", r.exceptionOrNull(), p)
             createdParticipants += p
         }

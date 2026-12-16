@@ -24,6 +24,8 @@ object MiscLang {
 
     inline val reset get() = lang("reset")
 
+    inline val resetToGlobal get() = lang("reset_to_global")
+
     inline val confirm get() = lang("confirm")
 
     inline val cancel get() = lang("cancel")

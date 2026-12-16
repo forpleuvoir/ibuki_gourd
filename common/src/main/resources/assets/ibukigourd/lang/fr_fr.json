@@ -57,6 +57,7 @@
   "ibukigourd.misc.paste": "Coller",
   "ibukigourd.misc.select_all": "Tout sélectionner",
   "ibukigourd.misc.reset": "Réinitialiser",
+  "ibukigourd.misc.reset_to_global": "Retirer cet élément du profil actuel et revenir au Global (uniquement les éléments redéfinis par le profil)",
   "ibukigourd.misc.confirm": "Confirmer",
   "ibukigourd.misc.cancel": "Annuler",
   "ibukigourd.misc.switch.on": "Activé",
@@ -199,9 +200,10 @@
   "ibukigourd.profile.dialog_title": "Select custom profile",
   "ibukigourd.profile.none": "No custom profiles",
   "ibukigourd.profile.create": "New…",
+  "ibukigourd.profile.create_title": "Nouveau profil",
   "ibukigourd.profile.name": "Name",
   "ibukigourd.profile.name_hint": "Enter profile name",
-  "ibukigourd.profile.start_from": "Start from",
+  "ibukigourd.profile.start_from": "Paramètres de source",
   "ibukigourd.profile.start_defaults": "Defaults",
   "ibukigourd.profile.start_global": "Global",
   "ibukigourd.profile.start_other": "Other profile",
@@ -209,5 +211,6 @@
   "ibukigourd.profile.start_copy_global": "Full copy of global config",
   "ibukigourd.profile.start_delta": "Delta",
   "ibukigourd.profile.start_merged": "Full (merged with global)",
-  "ibukigourd.profile.create_action": "Create"
+  "ibukigourd.profile.create_action": "Create",
+  "ibukigourd.profile.source_title": "Sélectionner la source"
 }

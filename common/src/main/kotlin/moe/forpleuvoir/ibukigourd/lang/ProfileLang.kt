@@ -23,6 +23,8 @@ object ProfileLang {
 
     inline val create get() = lang("create")
 
+    inline val createTitle get() = lang("create_title")
+
     inline val createAction get() = lang("create_action")
 
     inline val name get() = lang("name")
@@ -44,4 +46,6 @@ object ProfileLang {
     inline val startDelta get() = lang("start_delta")
 
     inline val startMerged get() = lang("start_merged")
+
+    inline val sourceTitle get() = lang("source_title")
 }

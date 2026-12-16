@@ -172,7 +172,7 @@ class ConfigProfileScopeTest {
                 synchronized(seen) { seen.add(target) }
                 return Result.success(Unit)
             }
-            override suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart) = Result.success(Unit)
+            override suspend fun create(scope: ConfigProfileScope, profile: String, choice: ProfileCreateChoice?) = Result.success(Unit)
             override suspend fun delete(scope: ConfigProfileScope, profile: String) = Result.success(Unit)
         }
         scope.register(participant)
@@ -198,7 +198,7 @@ class ConfigProfileScopeTest {
                 synchronized(calls) { calls.add("activate:$target") }
                 return if (target == failOn) Result.failure(IllegalStateException("boom")) else Result.success(Unit)
             }
-            override suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart) = Result.success(Unit)
+            override suspend fun create(scope: ConfigProfileScope, profile: String, choice: ProfileCreateChoice?) = Result.success(Unit)
             override suspend fun delete(scope: ConfigProfileScope, profile: String) = Result.success(Unit)
         }
         scope.register(participant)
@@ -236,7 +236,7 @@ class ConfigProfileScopeTest {
             override val id = id
             override suspend fun saveCurrent(scope: ConfigProfileScope) = Result.success(Unit)
             override suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection) = Result.success(Unit)
-            override suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart): Result<Unit> =
+            override suspend fun create(scope: ConfigProfileScope, profile: String, choice: ProfileCreateChoice?): Result<Unit> =
                 if (failCreate && id == "second") Result.failure(IllegalStateException("create-boom")) else Result.success(Unit)
 
             override suspend fun delete(scope: ConfigProfileScope, profile: String): Result<Unit> {
@@ -260,6 +260,102 @@ class ConfigProfileScopeTest {
         assertTrue(failure.suppressed.any { it.message == "rollback-boom" }, "suppressed=${failure.suppressed.toList()}")
         assertFalse(Files.exists(scope.profileDir("P")))
         assertTrue("P" !in scope.profileNames.value)
+    }
+    // ---------------------------------------------------------------- 5c. 参与者创建选项
+
+    @Test
+    fun `participants declare create options and each receives its own choice`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("options", tempDir("opt-"))
+        val manager = TestManager("moda", "config", scope, tempDir("opt-global-"))
+        initAndLoad(manager)
+        val received = mutableMapOf<String, ProfileCreateChoice?>()
+        fun participant(id: String) = object : ProfileParticipant {
+            override val id = id
+            override fun createOptions() = ProfileCreateOptionGroup(
+                title = ProfileText.Literal(id),
+                options = listOf(
+                    ProfileCreateOption("copy", ProfileText.Literal("复制"), needsSource = true),
+                    ProfileCreateOption("empty", ProfileText.Literal("空")),
+                ),
+            )
+
+            override suspend fun saveCurrent(scope: ConfigProfileScope) = Result.success(Unit)
+            override suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection) = Result.success(Unit)
+            override suspend fun create(scope: ConfigProfileScope, profile: String, choice: ProfileCreateChoice?): Result<Unit> {
+                synchronized(received) { received["$id:$profile"] = choice }
+                return Result.success(Unit)
+            }
+
+            override suspend fun delete(scope: ConfigProfileScope, profile: String) = Result.success(Unit)
+        }
+        scope.register(participant("tasks"))
+        scope.register(participant("events"))
+        assertTrue(scope.restore().isSuccess)
+
+        // 表单渲染条目：按登记顺序，每个参与者一组
+        val entries = scope.createOptionEntries()
+        assertEquals(listOf("tasks", "events"), entries.map { it.participantId })
+        assertEquals(ProfileText.Literal("tasks"), entries[0].group.title)
+        assertEquals(listOf("copy", "empty"), entries[0].group.options.map { it.id })
+        assertTrue(entries[0].group.options.first().needsSource)
+
+        assertTrue(scope.createProfile("P", ProfileStart.Defaults).isSuccess)
+        // 未提供选择的参与者收到 null
+        assertNull(received["tasks:P"])
+
+        val choices = mapOf(
+            "tasks" to ProfileCreateChoice("copy", ProfileSelection.Global),
+            "events" to ProfileCreateChoice("empty"),
+        )
+        assertTrue(scope.createProfile("Q", ProfileStart.Defaults, choices).isSuccess)
+        assertEquals(ProfileCreateChoice("copy", ProfileSelection.Global), received["tasks:Q"])
+        assertEquals(ProfileCreateChoice("empty", null), received["events:Q"])
+
+        // 选项 id 不存在 / 需要来源却没给 / 来源档案不存在 → 失败且不创建目录
+        assertTrue(scope.createProfile("R1", ProfileStart.Empty, mapOf("tasks" to ProfileCreateChoice("nope"))).isFailure)
+        assertTrue(scope.createProfile("R2", ProfileStart.Empty, mapOf("tasks" to ProfileCreateChoice("copy"))).isFailure)
+        assertTrue(
+            scope.createProfile(
+                "R3",
+                ProfileStart.Empty,
+                mapOf("tasks" to ProfileCreateChoice("copy", ProfileSelection.Custom("ghost"))),
+            ).isFailure
+        )
+        for (n in listOf("R1", "R2", "R3")) {
+            assertFalse(Files.exists(scope.profileDir(n)), "$n should not be created")
+            assertTrue(n !in scope.profileNames.value)
+        }
+        // 来源为已有档案时通过校验并原样传给参与者
+        val fromExisting = mapOf("tasks" to ProfileCreateChoice("copy", ProfileSelection.Custom("P")))
+        assertTrue(scope.createProfile("S", ProfileStart.Empty, fromExisting).isSuccess)
+        assertEquals(ProfileCreateChoice("copy", ProfileSelection.Custom("P")), received["tasks:S"])
+    }
+
+    @Test
+    fun `participants without declared options are omitted from form and receive null choice`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("no-options", tempDir("noopt-"))
+        val manager = TestManager("moda", "config", scope, tempDir("noopt-global-"))
+        initAndLoad(manager)
+        var called = false
+        var received: ProfileCreateChoice? = ProfileCreateChoice("stale")
+        val participant = object : ProfileParticipant {
+            override val id = "plain"
+            override suspend fun saveCurrent(scope: ConfigProfileScope) = Result.success(Unit)
+            override suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection) = Result.success(Unit)
+            override suspend fun create(scope: ConfigProfileScope, profile: String, choice: ProfileCreateChoice?): Result<Unit> {
+                called = true
+                received = choice
+                return Result.success(Unit)
+            }
+
+            override suspend fun delete(scope: ConfigProfileScope, profile: String) = Result.success(Unit)
+        }
+        scope.register(participant)
+        assertTrue(scope.restore().isSuccess)
+        assertTrue(scope.createOptionEntries().isEmpty())
+        assertTrue(scope.createProfile("P", ProfileStart.Defaults).isSuccess)
+        assertTrue(called)
+        assertNull(received)
     }
     // ---------------------------------------------------------------- 6. 幽灵档案（缓存残留）
 
