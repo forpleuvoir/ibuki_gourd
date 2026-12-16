@@ -1,3 +1,9 @@
+v1.2.0
+  - **【配置】**多档案配置：`ClientModConfigManager` 新增可选 `profileScope`，`ConfigProfileScope` 独立管理档案名、当前选择、token 与目录，支持全局 / 自定义两层（自定义档案只保存覆盖项，其余继承全局）；支持全局、自定义切换，新建时可选默认值 / 全局 / 其他档案（增量或合并），删除档案，以及按住恢复全局键点重置把当前项从自定义档案摘除回全局
+  - **【配置】**通用档案设施：`ProfileParticipant` 可把非配置树数据纳入同一切换 / 新建 / 删除事务；`ProfileCreateOption` / `ProfileCreateOptionGroup` / `ProfileCreateChoice` / `ProfileText` 供参与者声明创建选项与来源。切换、新建、删除失败时回滚；损坏或读取失败的档案不会被选中并会报错；名称校验覆盖非法字符、Windows 保留名、尾随点与大小写不敏感重名
+  - **【界面】**配置页左下新增档案选择器与创建 / 管理弹窗：创建表单按参与者选项展示「复制 / 空」与来源选择，选项颜色/缩放及来源展开/收起带切换动画，选项过多时可滚动，取消 / 新建固定在 `AlertDialog` 底部按钮区；重置按钮的提示会按是否按住恢复全局键显示不同文案
+  - **【构建】**`nebula` 升至 `0.5.0` 并适配分层配置与新的配置值模型（`ConfigSource` / `ConfigSourceStack` / `LocalFileSource`，`store` / `serializationOf` / `deserializeValue`，`ValueEquality` / `ValueNormalizer`）；排除经 `:common` 传递的 `compose-minecraft` common 依赖，避免加载器变体解析冲突
+
 v1.1.1-alpha
   - **【文本】**折行改按码位（code point）拆分：新增 `wrapToLinesByCodePoint` / `wrapToTextLinesByCodePoint` 系列（含 `Text` / `Iterable<String>` / `Iterable<Text>` 变体），代理对（emoji 等非 BMP 字符）不再被拆到两行渲染成替换字符
   - **【文本】**折行宽度改为逐单位累加，去掉每字符 `toString()` 拼接的 O(n²)；`§` 格式化前缀与其后一个字符合成一个零宽单位参与宽度判断（其后是换行或代理对半区时不合并）；`lineWrapping` 的 `start` / `end` 仍是原字符串的 char 偏移

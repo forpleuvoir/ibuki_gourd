@@ -49,7 +49,7 @@ dependencies {
 | Placeholder | Current value |
 |---|---|
 | `$minecraftVersion` | `26.3` |
-| `$ibukigourdVersion` | `1.1.0-alpha` |
+| `$ibukigourdVersion` | `1.2.0` |
 
 Bundled dependencies (`nebula`, `compose-minecraft`) travel inside the loader artifacts (`include` on Fabric,
 `jarJar` on NeoForge), so you normally do not declare them. `.ase` parsing (`asetools`) and drag-and-drop

@@ -76,8 +76,10 @@ class ConfigProfileScope(
     suspend fun restore(): Result<Unit>                  // 启动恢复（不调用 saveCurrent）
     suspend fun selectGlobal(): Result<Unit>
     suspend fun selectProfile(name: String): Result<Unit>   // 先刷新并校验档案目录真实存在
-    suspend fun createProfile(name: String, start: ProfileStart): Result<Unit>  // 只创建，不切换
+    suspend fun createProfile(name: String, start: ProfileStart): Result<Unit>  // 只创建，不切换；参与者 choice = null
+    suspend fun createProfile(name: String, start: ProfileStart, participantChoices: Map<String, ProfileCreateChoice>): Result<Unit>
     suspend fun deleteProfile(name: String): Result<Unit>                       // 正在使用则先切回全局
+    fun createOptionEntries(): List<ProfileCreateOptionEntry>   // 已登记参与者声明的非空选项组（供新建表单渲染）
 
     fun profileDir(name: String): Path
     fun escapeName(name: String): String
@@ -89,14 +91,25 @@ class ConfigProfileScope(
 
 interface ProfileParticipant {
     val id: String
+    fun createOptions(): ProfileCreateOptionGroup? = null                                              // 声明自己的新建选项组；null/空 = 不出现在表单
     suspend fun saveCurrent(scope: ConfigProfileScope): Result<Unit>                                   // 切出前保存当前数据
-    suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection): Result<Unit>            // 切入后加载（Global = 全局数据）
-    suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart): Result<Unit>
+    suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection): Result<Unit>            // 切入后加载（Global = 该参与者的全局数据）
+    suspend fun create(scope: ConfigProfileScope, profile: String, choice: ProfileCreateChoice?): Result<Unit>  // 按自己的选项初始化；null = 默认内容
     suspend fun delete(scope: ConfigProfileScope, profile: String): Result<Unit>
 }
+
+sealed interface ProfileText {
+    data class Literal(val text: String) : ProfileText
+    data class Translatable(val key: String, val args: List<Any> = emptyList()) : ProfileText
+}
+data class ProfileCreateOption(val id: String, val label: ProfileText, val needsSource: Boolean = false)
+data class ProfileCreateOptionGroup(val title: ProfileText, val options: List<ProfileCreateOption>)
+data class ProfileCreateOptionEntry(val participantId: String, val group: ProfileCreateOptionGroup)
+data class ProfileCreateChoice(val optionId: String, val source: ProfileSelection? = null)
 ```
 
-- `ProfileSelection`（`Global` / `Custom(name)`）与 `ProfileStart`（`Empty` / `CopyGlobal` / `Defaults` / `FromProfileDelta(source)` / `FromProfileMerged(source)`）不变。
+- `ProfileSelection`（`Global` / `Custom(name)`）与 `ProfileStart`（`Empty` / `CopyGlobal` / `Defaults` / `FromProfileDelta(source)` / `FromProfileMerged(source)`）不变；`ProfileStart` 只作用于配置树（`ClientModConfigManager`），参与者不再接收它。
+- 参与者创建选项：`createOptions()` 返回自己的 `ProfileCreateOptionGroup`（`title` + 互斥 `options`，第一个为默认选中）；选项 `needsSource = true` 时，`ProfileCreateChoice.source` 为 `ProfileSelection`（`Global` = 该参与者的全局数据，`Custom(name)` = 已有档案中该参与者的数据）。选项语义（复制 / 空 / 其他）完全由参与者定义与解释；`choice == null` 表示未提供选择，由参与者采用默认初始内容。
 - `ConfigProfileSelector(scope: ConfigProfileScope, modifier = Modifier)`；`ConfigManagerWrapper(manager, modifier = Modifier, groupListMinWidth = …, groupListMaxWidth = …, profileScope: ConfigProfileScope? = (manager as? ClientModConfigManager)?.profileScope)`（在参数末尾；默认自动取 manager 的 scope，显式传 `null` 隐藏选择器）；`ConfigUIWrapper` 默认管理器包装沿用该默认值。`profileScope == null` 的 manager 不显示选择器。
 - `ResetButton`：仅当 `manager.profileScope != null` 且当前档案覆盖该项时，按住 `reset_to_global_key_code` 才变为「摘除当前档案条目回落全局」；其余保持原行为。
 - 非 scope 的 manager：`ClientModConfigHandler.initManager` 不再 materialize / 不 restore token / 不设 writeTarget。
@@ -122,7 +135,7 @@ interface ProfileParticipant {
 
 ### 4.5 新建 / 删除
 
-- `createProfile(name, start)`：名称校验（非空；非法字符 `\ / : * ? " < > |` 与控制字符；尾随 `.`；Windows 保留名 `CON/PRN/AUX/NUL/COM1-9/LPT1-9`；大小写不敏感重名）→ 非 Empty 时对每个 manager 生成起始文档并写入（来源读取或写入失败即回滚并返回 failure）→ `createDirectories(profileDir)` → 每个 participant `create(scope, profile, start)`（失败则先对失败参与者本身 `delete`、再回滚已成功的参与者并删目录，回滚错误作为 suppressed）→ `refresh()`。**不切换选择**，调用方成功后自行 `selectProfile`。
+- `createProfile(name, start, participantChoices = emptyMap())`：名称校验（非空；非法字符 `\ / : * ? " < > |` 与控制字符；尾随 `.`；Windows 保留名 `CON/PRN/AUX/NUL/COM1-9/LPT1-9`；大小写不敏感重名）→ 校验声明了选项的参与者的选择（选项 id 必须存在；`needsSource` 选项必须有来源；`Custom(name)` 来源必须在 `profileNames` 中）→ 非 Empty 时对每个 manager 生成起始文档并写入（来源读取或写入失败即回滚并返回 failure）→ `createDirectories(profileDir)` → 每个 participant `create(scope, profile, participantChoices[p.id])`（失败则先对失败参与者本身 `delete`、再回滚已成功的参与者并删目录，回滚错误作为 suppressed）→ `refresh()`。**不切换选择**，调用方成功后自行 `selectProfile`。`createProfile(name, start)` 重载等价于 `participantChoices = emptyMap()`（参与者收到 `choice = null`）。
 - `deleteProfile(name)`：不存在 → failure；当前选中该档案 → 先 `selectGlobal()`（失败则中止删除）→ 每个 participant `delete(name)` 收集失败 → 递归删目录（失败记录）→ `refresh()`；任一失败返回带错误列表的 failure（不吞）。
 - `escapeName` 保留（`%` / 非法 / 控制字符 → `%XX`）；目录名与档案名可互转。
 
@@ -138,6 +151,7 @@ interface ProfileParticipant {
 
 - 左列底部选择器只在 `ConfigManagerWrapper(profileScope != null)` 时渲染：`全局 | 自定义` 横向等宽分段 → 选中自定义后 `AnimatedVisibility` 展开 `SelectorTrigger`（显示档案名）→ 打开 `ProfileSelectDialog`（`SelectorItem` 单选列表 + 同行 `RemoveConfirmButton` + 右下角浮动新建按钮 + 新建表单 + 错误文本展示）。
 - 新建表单：「起始来源」横向分段单选；子选项 `AnimatedContent`；「其他档案」来源为只读选择器 dialog（不能新建 / 删除）；底部右侧「取消 / 新建」；创建成功后 `createProfile` → `selectProfile`，不关闭上级 dialog，回列表高亮新档案。
+- 新建表单的参与者区：`scope.createOptionEntries()` 按登记顺序为每个声明了选项的参与者渲染「组标题 + 横向分段单选（第一个默认选中）」，选中项 `needsSource = true` 时再渲染来源 `SelectorTrigger`（点开只读 `ProfileSourcePickDialog`：`全局` + 已有档案名）；未声明选项的参与者不出现。提交时组装 `Map<participantId, ProfileCreateChoice>` 传入 `createProfile`。表单整体可滚动（`heightIn(max = 420.dp)`）。
 - 所有操作结果用 `Result` 的异常消息展示，失败不清空已填状态。
 
 ### 4.8 验收修复记录（HS 两轮反馈）
@@ -172,6 +186,6 @@ interface ProfileParticipant {
 ## 7. 验证记录
 
 - IDEA MCP `build_project`（全项目）：`isSuccess: true`，`problems: []`。
-- 单测（IDEA run configuration `ConfigProfileScopeTest`，退出码 0）：JUnit XML `common/build/test-results/test/TEST-moe.forpleuvoir.ibukigourd.config.profile.ConfigProfileScopeTest.xml` → `tests="10" skipped="0" failures="0" errors="0"`（2026-12-16 17:07:20 +08:00）。
+- 单测（IDEA run configuration `ConfigProfileScopeTest`，退出码 0）：JUnit XML `common/build/test-results/test/TEST-moe.forpleuvoir.ibukigourd.config.profile.ConfigProfileScopeTest.xml` → `tests="12" skipped="0" failures="0" errors="0"`（2026-12-16 18:34:54 +08:00；含参与者创建选项与无选项参与者两个新用例）。
 - `AseParserTest`（预存问题，与本轮无关）：IDEA run configuration 退出码 1，XML `tests="4" failures="3"`，失败均为 `fixture not found: fixtures/tab.aseprite`（仓库 `common/src/test/resources/fixtures` 只有 4 个 button 资源，缺 `tab.aseprite` / `drop_menu.aseprite`）。
-- 本地 Maven 已重新发布（IDEA run configuration `publishModToLocalRepository`，`BUILD SUCCESSFUL`，2026-12-16 17:07:56–57 +08:00）：common / fabric / neoforge 三个 1.2.0 jar 均含 `ConfigProfileScope*` 29 个 class、`ClientConfigProfiles*` 0 个，class 内已含 `TransitionOutcome` / `registerScope` / `closed`。
+- 本地 Maven 已重新发布（IDEA run configuration `publishModToLocalRepository`，`BUILD SUCCESSFUL`，2026-12-16 18:35:27 +08:00）：common / fabric / neoforge 三个 1.2.0 jar 均含 `ConfigProfileScope*`、`ProfileCreateOption` / `ProfileCreateOptionGroup` / `ProfileCreateOptionEntry` / `ProfileCreateChoice` / `ProfileText` 等新类型，`ConfigProfileSelectorKt` 引用 `createOptionEntries`，语言资源含 `profile.source_title` 与 `misc.reset_to_global`。

@@ -27,11 +27,11 @@
 | Fabric | Loader `0.20.1` / API `0.165.0+26.3` / Fabric Kotlin `1.14.2+kotlin.2.4.21` / Loom `1.19.3` |
 | NeoForge | `26.3.0.99` / moddev `2.0.148` / Kotlin for Forge `6.4.0` |
 | Mixin | `0.8.7` + MixinExtras `0.5.5` |
-| UI | compose-minecraft `0.2.0`（`moe.forpleuvoir:compose_minecraft-{common,fabric,neoforge}-26.3`，自研 Compose，内嵌 androidx compose runtime/ui/foundation/animation，渲染直连 MC `GuiGraphics`，无 material3/skia；旧 Compose Desktop 离屏渲染已移除，新 UI 体系为 `ui/sokitsu`，见下） |
-| 依赖库 | `nebula` `0.4.0` |
+| UI | compose-minecraft `0.2.2`（`moe.forpleuvoir:compose_minecraft-{common,fabric,neoforge}-26.3`，自研 Compose，内嵌 androidx compose runtime/ui/foundation/animation，渲染直连 MC `GuiGraphics`，无 material3/skia；旧 Compose Desktop 离屏渲染已移除，新 UI 体系为 `ui/sokitsu`，见下） |
+| 依赖库 | `nebula` `0.5.0` |
 | 构建工具 | Gradle `9.8.2`（Kotlin DSL），版本目录 `gradle/libs.versions.toml` |
 
-版本号集中在 `gradle.properties`（`group` / `mod_id` / `mod_name` / `version` 等）与 `gradle/libs.versions.toml`。`version` 当前为 `1.1.0-alpha`。
+版本号集中在 `gradle.properties`（`group` / `mod_id` / `mod_name` / `version` 等）与 `gradle/libs.versions.toml`。`version` 当前为 `1.2.0`。
 
 ## 仓库结构
 
