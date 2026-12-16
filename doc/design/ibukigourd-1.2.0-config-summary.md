@@ -97,7 +97,7 @@ interface ProfileParticipant {
 ```
 
 - `ProfileSelection`（`Global` / `Custom(name)`）与 `ProfileStart`（`Empty` / `CopyGlobal` / `Defaults` / `FromProfileDelta(source)` / `FromProfileMerged(source)`）不变。
-- `ConfigProfileSelector(scope: ConfigProfileScope, modifier = Modifier)`；`ConfigManagerWrapper(manager, modifier = Modifier, profileScope: ConfigProfileScope? = null, …)`；`ConfigUIWrapper` 默认管理器包装按 `(manager as? ClientModConfigManager)?.profileScope` 自动取。只有传了 scope 才显示选择器。
+- `ConfigProfileSelector(scope: ConfigProfileScope, modifier = Modifier)`；`ConfigManagerWrapper(manager, modifier = Modifier, groupListMinWidth = …, groupListMaxWidth = …, profileScope: ConfigProfileScope? = (manager as? ClientModConfigManager)?.profileScope)`（在参数末尾；默认自动取 manager 的 scope，显式传 `null` 隐藏选择器）；`ConfigUIWrapper` 默认管理器包装沿用该默认值。`profileScope == null` 的 manager 不显示选择器。
 - `ResetButton`：仅当 `manager.profileScope != null` 且当前档案覆盖该项时，按住 `reset_to_global_key_code` 才变为「摘除当前档案条目回落全局」；其余保持原行为。
 - 非 scope 的 manager：`ClientModConfigHandler.initManager` 不再 materialize / 不 restore token / 不设 writeTarget。
 
@@ -117,12 +117,12 @@ interface ProfileParticipant {
 2. **prepare / 保存当前**：每个 participant `saveCurrent(scope)` → 失败即中止；每个 manager `saveDirty()` → 有失败层即中止（不摘旧层，脏标记保留）。
 3. **prepare / 预载新层**：target = Custom 时对每个 manager 新建 `LocalFileSource` 并 `load()`；目录不存在、`load` 失败或 `document == null` 即中止（不动栈、不设 writeTarget）。
 4. **commit / managers**：移除旧档案层 → push 新层并设 `writeTarget`（target = Global 时 `writeTarget = globalSource`）→ `resolve()`。保存旧挂载层快照，供回滚。
-5. **commit / participants**：逐个 `activate(scope, target)`（此时 manager 已是新档案的值）；任一失败 → 把已激活的回滚为 `activate(scope, current)`，并把 manager 层栈回滚到旧挂载层快照，返回 failure（回滚失败作为 suppressed 附上）。
-6. `selection` 更新；写 token（失败如实返回 failure，消息注明「选择已切换，但写入选择记录失败」）；`onSelectionChanged` 通知（current → target）。
+5. **commit / participants**：逐个 `activate(scope, target)`（此时 manager 已是新档案的值）；任一失败 → 已激活者与**失败的参与者本身**都 best-effort 回滚为 `activate(scope, current)`，并把 manager 层栈回滚到旧挂载层快照，返回 failure（回滚错误作为 suppressed 附上）。
+6. `selection` 更新；写 token（失败如实返回 failure，消息注明「选择已切换，但写入选择记录失败」）；`onSelectionChanged` 在释放互斥锁之后通知（current → target），监听器里可安全调用挂起接口；无选择的同值 no-op 仍按 persistToken 写 token。
 
 ### 4.5 新建 / 删除
 
-- `createProfile(name, start)`：名称校验（非空；非法字符 `\ / : * ? " < > |` 与控制字符；尾随 `.`；Windows 保留名 `CON/PRN/AUX/NUL/COM1-9/LPT1-9`；大小写不敏感重名）→ 非 Empty 时对每个 manager 生成起始文档并写入（来源读取或写入失败即回滚并返回 failure）→ `createDirectories(profileDir)` → 每个 participant `create(profile, start)`（失败则回滚已建内容与目录）→ `refresh()`。**不切换选择**，调用方成功后自行 `selectProfile`。
+- `createProfile(name, start)`：名称校验（非空；非法字符 `\ / : * ? " < > |` 与控制字符；尾随 `.`；Windows 保留名 `CON/PRN/AUX/NUL/COM1-9/LPT1-9`；大小写不敏感重名）→ 非 Empty 时对每个 manager 生成起始文档并写入（来源读取或写入失败即回滚并返回 failure）→ `createDirectories(profileDir)` → 每个 participant `create(scope, profile, start)`（失败则先对失败参与者本身 `delete`、再回滚已成功的参与者并删目录，回滚错误作为 suppressed）→ `refresh()`。**不切换选择**，调用方成功后自行 `selectProfile`。
 - `deleteProfile(name)`：不存在 → failure；当前选中该档案 → 先 `selectGlobal()`（失败则中止删除）→ 每个 participant `delete(name)` 收集失败 → 递归删目录（失败记录）→ `refresh()`；任一失败返回带错误列表的 failure（不吞）。
 - `escapeName` 保留（`%` / 非法 / 控制字符 → `%XX`）；目录名与档案名可互转。
 
@@ -130,7 +130,8 @@ interface ProfileParticipant {
 
 - `restore` / `selectGlobal` / `selectProfile` / `createProfile` / `deleteProfile` 由 scope 内部 `Mutex` 串行化，无 `runBlocking`；文件 I/O 走 nebula 的 `withContext(Dispatchers.IO)` 与本地 `withContext(IO)`。
 - `selection` / `profileNames` 为 `StateFlow`（线程安全）；Compose UI 用 `collectAsState()` 订阅并经 `rememberCoroutineScope().launch` 调挂起接口。
-- `register` 的晚注册套用由内部 `CoroutineScope(SupervisorJob() + Dispatchers.IO)` 异步执行；错误进日志与 `onAsyncError`。
+- `register` 的晚注册套用由内部 `CoroutineScope(SupervisorJob() + Dispatchers.IO)` 异步执行；错误进日志与 `onAsyncError`（错误回调在互斥锁外触发）。登记一个尚未 `init()` 的 manager 时记录告警，套用延迟到其 `init()` 后再次登记时执行。
+- `close()` 置 `closed = true` 并取消内部异步作用域；closed 后不再调度晚注册套用。
 - 建议：涉及配置树观察者 / UI 的调用放主线程协程；纯脚本 / 批处理可在 IO 线程调用。
 
 ### 4.7 配置界面
@@ -139,14 +140,16 @@ interface ProfileParticipant {
 - 新建表单：「起始来源」横向分段单选；子选项 `AnimatedContent`；「其他档案」来源为只读选择器 dialog（不能新建 / 删除）；底部右侧「取消 / 新建」；创建成功后 `createProfile` → `selectProfile`，不关闭上级 dialog，回列表高亮新档案。
 - 所有操作结果用 `Result` 的异常消息展示，失败不清空已填状态。
 
-### 4.8 本轮验收修复（HS 反馈）
+### 4.8 验收修复记录（HS 两轮反馈）
 
 - 未启用档案（`profileScope == null`）不读取修饰键分派：按住 Shift 不再影响其重置按钮（保持 `!isDefault` 原逻辑）。
 - 共享 scope 的档案文件名改为 `<modId>.<name>.yml`；同 scope 登记重复 modId+同名 manager fail-fast；`register(manager)` 校验 `manager.profileScope === this`。
-- manager 改在 `init()` 完成（global 层已入栈）后向 scope 登记；scope 已 restored 时异步套用当前选择。restore 与 register 用同一把锁同步 `restored`，并补捕获 restore 期间并发登记的新参与者。
-- `refresh()` 改为挂起 + Dispatchers.IO + 互斥锁；`selectProfile` 先刷新并校验档案目录真实存在；`loadProfileSource` 也校验目录存在，缺失文件不会被当成空档案。
-- `onSelectionChanged` / `onAsyncError` 返回退订句柄，错误监听支持多个；`close()` 取消内部异步作用域。
-- 仅登记了 participant 的 scope 也会被 `ClientModConfigHandler.initManager` 自动 `restore()`（`ConfigProfileScope.restorableScopes()`）。
+- manager 在 `init()` 完成（global 层已入栈）后向 scope 登记；scope 已 restored 时异步套用当前选择。未 `init()` 的 manager 登记时告警并延迟到 `init()` 后套用。
+- `restore()` 在 `stateLock` 内同时置 `restored = true` 并捕获晚注册名单，之后 `register()` 自行异步套用，晚注册参与者不会双调 `activate`。
+- `refresh()` 为挂起 + Dispatchers.IO + 互斥锁；`selectProfile` 先刷新并校验档案目录真实存在；`loadProfileSource` 也校验目录存在，缺失文件不会被当成空档案。
+- 切换失败时**失败的参与者本身**也会收到 best-effort `activate(current)`；`createProfile` 失败时失败的参与者本身收到 `delete(profile)`；回滚错误记为 suppressed。
+- `onSelectionChanged` / `onAsyncError` 返回退订句柄，错误监听支持多个；回调都在互斥锁之外触发（监听器里可调用挂起接口）。`close()` 置 `closed = true` 并取消内部异步作用域。
+- 不再有静态 scope 注册表：随客户端启动自动 `restore()` 的范围 = `ClientModConfigHandler.registerScope(scope)` 显式登记的作用域 + 已登记 manager 的 `profileScope`。仅含 participant 的作用域需显式 `registerScope`。
 - `ConfigManagerWrapper` 的 `profileScope` 参数移到末尾（不破坏旧的位置传参），默认值取 `(manager as? ClientModConfigManager)?.profileScope`；显式传 `null` 可隐藏选择器。
 - `ConfigProfileSelector`：新建成功后若 `selectProfile` 失败，会回到档案列表并高亮新档案，同时显示错误文本（不会停留在新建表单重复报同名）。
 
@@ -162,10 +165,13 @@ interface ProfileParticipant {
 - 选中的 scope 单值全局状态（每个 scope 一个 selection），不按存档 / 服务器自动切换。
 - 档案的「增量 / 全量」仅由文档内容决定；全量档案不随全局变化，可用重置修饰键逐项摘除回全局。
 - 档案层仅覆盖 `ClientModConfigManager`；非配置树数据由 `ProfileParticipant` 接入。
-- 共享同一 scope 的多个 manager 以 `manager.name` 区分档案文件，同名会写到同一文件。
-- `refresh()` 为非挂起目录扫描（只读磁盘 + 写 StateFlow），并发切换时以切换事务内的 refresh 为准。
+- 共享同一 scope 的多个 manager 档案文件按 `<modId>.<manager名>.yml` 命名，不再冲突；同 scope 同 modId+同名 manager 登记即 fail-fast。
+- `refresh()` 为挂起接口（Dispatchers.IO + 互斥锁），`selectProfile` 只接受磁盘上真实存在的档案目录。
+- 旧 13:14 本地快照的档案文件名是 `<manager名>.yml`，现在读取 `<modId>.<manager名>.yml`，不自动读取或迁移旧文件；本地若留有旧档案，把文件重命名为 `<modId>.<manager名>.yml` 即可（旧快照未对外发布）。
 
 ## 7. 验证记录
 
 - IDEA MCP `build_project`（全项目）：`isSuccess: true`，`problems: []`。
-- 本轮为通用化重构（未重新发布本地 Maven）；运行时未自动化测试，需在 dev 客户端手工点验 UI 与切换行为。
+- 单测（IDEA run configuration `ConfigProfileScopeTest`，退出码 0）：JUnit XML `common/build/test-results/test/TEST-moe.forpleuvoir.ibukigourd.config.profile.ConfigProfileScopeTest.xml` → `tests="10" skipped="0" failures="0" errors="0"`（2026-12-16 17:07:20 +08:00）。
+- `AseParserTest`（预存问题，与本轮无关）：IDEA run configuration 退出码 1，XML `tests="4" failures="3"`，失败均为 `fixture not found: fixtures/tab.aseprite`（仓库 `common/src/test/resources/fixtures` 只有 4 个 button 资源，缺 `tab.aseprite` / `drop_menu.aseprite`）。
+- 本地 Maven 已重新发布（IDEA run configuration `publishModToLocalRepository`，`BUILD SUCCESSFUL`，2026-12-16 17:07:56–57 +08:00）：common / fabric / neoforge 三个 1.2.0 jar 均含 `ConfigProfileScope*` 29 个 class、`ClientConfigProfiles*` 0 个，class 内已含 `TransitionOutcome` / `registerScope` / `closed`。
