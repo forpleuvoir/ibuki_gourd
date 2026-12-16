@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +51,9 @@ import moe.forpleuvoir.ibukigourd.ui.sokitsu.theme.SokitsuTheme
 import moe.forpleuvoir.ibukigourd.text.InlineStyleText
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.theme.resolve
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.tooltip.tooltip
-import moe.forpleuvoir.ibukigourd.config.profile.ClientConfigProfiles
+import kotlinx.coroutines.flow.MutableStateFlow
+import moe.forpleuvoir.ibukigourd.config.ClientModConfigManager
+import moe.forpleuvoir.ibukigourd.config.profile.ConfigProfileScope
 import moe.forpleuvoir.ibukigourd.config.profile.ProfileSelection
 import moe.forpleuvoir.ibukigourd.mod.config.IGConfig
 import moe.forpleuvoir.ibukigourd.ui.util.rememberKeyPressedState
@@ -284,30 +287,49 @@ fun ConfigName(config: ConfigNode, modifier: Modifier = Modifier) {
  * @param resettable 目标节点
  * @param onReset 重置后的回调
  */
+/** 未启用档案时给选择状态收集用的占位流。 */
+private val NoProfileSelection = MutableStateFlow<ProfileSelection>(ProfileSelection.Global)
+
+private fun isProfileOverridden(config: Config<*>?, selection: ProfileSelection?): Boolean =
+    config != null && selection is ProfileSelection.Custom &&
+            config.origin == ValueOrigin.From(ConfigProfileScope.PROFILE_KEY)
+
+/** 重置按钮的点击分派：按住恢复全局键且该项被当前档案覆盖 → 从档案摘除回落全局；否则恢复默认值。 */
+private fun applyReset(
+    resettable: Resettable,
+    resetToGlobal: Boolean,
+    config: Config<*>?,
+    profileScope: ConfigProfileScope?,
+) {
+    if (resetToGlobal && config != null && profileScope != null) {
+        profileScope.inheritFromActiveProfile(config)
+    } else {
+        resettable.resetDefault()
+    }
+}
+
 @Composable
 fun ResetButton(resettable: Resettable, onReset: () -> Unit = {}) {
     val isDefault by resettable.asDefaultState()
     val rotation = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
-    val selection = ClientConfigProfiles.selection
     val config = resettable as? Config<*>
-    val holdToGlobal = rememberKeyPressedState(IGConfig.Gui.resetToGlobalKeyCode)
-    val overridden = config != null && selection is ProfileSelection.Custom &&
-        config.origin == ValueOrigin.From(ClientConfigProfiles.PROFILE_KEY)
+    val profileScope = (config?.root as? ClientModConfigManager)?.profileScope
+    val selection by (profileScope?.selection ?: NoProfileSelection).collectAsState()
+    val holdKey = rememberKeyPressedState(IGConfig.Gui.resetToGlobalKeyCode)
+    // 未启用档案（profileScope == null）时不响应修饰键，保持原来的 !isDefault 行为
+    val holdToGlobal = profileScope != null && holdKey
+    val overridden = isProfileOverridden(config, selection)
     val resetToGlobal = holdToGlobal && overridden
-    val enabled = if (holdToGlobal && config != null) overridden else !isDefault
+    val enabled = if (holdToGlobal) overridden else !isDefault
 
     val interactionSource = remember { MutableInteractionSource() }
 
     IconButton(
         contentPadding = ConfigControlDefaults.IconButtonPadding,
         onClick = {
-            if (resetToGlobal) {
-                ClientConfigProfiles.inheritFromProfile(config)
-            } else {
-                resettable.resetDefault()
-            }
+            applyReset(resettable, resetToGlobal, config, profileScope)
             onReset()
             scope.launch {
                 rotation.animateTo(

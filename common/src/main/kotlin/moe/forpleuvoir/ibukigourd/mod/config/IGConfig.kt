@@ -13,6 +13,7 @@ import moe.forpleuvoir.compose_minecraft.platform.screen.ScreenBackgroundBlur
 import moe.forpleuvoir.compose_minecraft.platform.textinput.ComposeInputBridge
 import moe.forpleuvoir.ibukigourd.IbukiGourd
 import moe.forpleuvoir.ibukigourd.config.ClientModConfigManager
+import moe.forpleuvoir.ibukigourd.config.profile.ConfigProfileScope
 import moe.forpleuvoir.ibukigourd.config.item.configEnum
 import moe.forpleuvoir.ibukigourd.config.item.configKeyCode
 import moe.forpleuvoir.ibukigourd.config.item.configKeybind
@@ -24,6 +25,7 @@ import moe.forpleuvoir.ibukigourd.input.KeyCode
 import moe.forpleuvoir.ibukigourd.input.Keybind
 import moe.forpleuvoir.ibukigourd.input.Keyboard
 import moe.forpleuvoir.ibukigourd.mod.openIbukiGourdModScreen
+import moe.forpleuvoir.ibukigourd.platform.PLATFORM
 import moe.forpleuvoir.ibukigourd.text.buildText
 import moe.forpleuvoir.ibukigourd.ui.ComposeScreenHelper
 import moe.forpleuvoir.ibukigourd.ui.configwrapper.EasingConfigWrapper
@@ -53,6 +55,7 @@ import moe.forpleuvoir.nebula.serialization.codec.color
 import org.joml.Vector2f
 import org.joml.Vector2fc
 import androidx.compose.animation.core.Easing as ComposeEasing
+import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -64,7 +67,13 @@ import kotlin.time.Duration.Companion.seconds
  * 已随 UI 迁移至 compose-minecraft 一并移除；当前先重建提示（Toast）组，
  * 其余按新 UI 落地进度逐步回归。
  */
-object IGConfig : ClientModConfigManager(IbukiGourd.MOD_ID, "config") {
+/** IG 自己的档案作用域：根目录 `config/ibukigourd/`（档案在 `profiles/<名>/`，token 为 `selected-profile.txt`）。 */
+val igConfigProfileScope: ConfigProfileScope = ConfigProfileScope(
+    id = IbukiGourd.MOD_ID,
+    rootDir = File(PLATFORM.getConfigDir(), IbukiGourd.MOD_ID).toPath(),
+)
+
+object IGConfig : ClientModConfigManager(IbukiGourd.MOD_ID, "config", profileScope = igConfigProfileScope) {
 
     /**
      * 打开模组屏幕的快捷键（缺省 `I` + `G`）。

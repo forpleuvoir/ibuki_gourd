@@ -50,7 +50,9 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import moe.forpleuvoir.compose_minecraft.platform.ui.thenIf
+import moe.forpleuvoir.ibukigourd.config.ClientModConfigManager
 import moe.forpleuvoir.ibukigourd.config.matchWithTranslate
+import moe.forpleuvoir.ibukigourd.config.profile.ConfigProfileScope
 import moe.forpleuvoir.ibukigourd.config.translateComment
 import moe.forpleuvoir.ibukigourd.config.translateText
 import moe.forpleuvoir.ibukigourd.lang.IGLang
@@ -109,6 +111,7 @@ fun ConfigManagerWrapper(
     modifier: Modifier = Modifier,
     groupListMinWidth: Dp = ConfigManagerDefaults.GroupListMinWidth,
     groupListMaxWidth: Dp = ConfigManagerDefaults.GroupListMaxWidth,
+    profileScope: ConfigProfileScope? = (manager as? ClientModConfigManager)?.profileScope,
 ) {
     val pages = remember(manager) { configPages(manager) }
     var selected by remember(manager) { mutableIntStateOf(0) }
@@ -145,7 +148,9 @@ fun ConfigManagerWrapper(
                     },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
-                ConfigProfileSelector(modifier = Modifier.fillMaxWidth())
+                if (profileScope != null) {
+                    ConfigProfileSelector(scope = profileScope, modifier = Modifier.fillMaxWidth())
+                }
             }
         }
         // 左列与右侧内容之间**不画分割线**：两块内嵌面板自带边框，再加一条线会显得脏

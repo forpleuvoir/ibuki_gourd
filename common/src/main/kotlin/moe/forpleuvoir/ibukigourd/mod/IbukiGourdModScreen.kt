@@ -93,6 +93,6 @@ private const val EasterEggClickIntervalMillis = 1500L
  */
 private val ibukiGourdModScreenTabs: List<ModScreenTab> = listOf(
     ModScreenTab(IGConfig.translateText) {
-        ConfigManagerWrapper(IGConfig, modifier = Modifier.fillMaxSize())
+        ConfigManagerWrapper(IGConfig, modifier = Modifier.fillMaxSize(), profileScope = IGConfig.profileScope)
     },
 )

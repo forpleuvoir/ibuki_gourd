@@ -210,12 +210,9 @@
   "ibukigourd.profile.current": "当前配置",
   "ibukigourd.profile.global": "全局",
   "ibukigourd.profile.custom": "自定义",
-  "ibukigourd.profile.custom_selected": "自定义：%s",
   "ibukigourd.profile.dialog_title": "选择自定义档案",
   "ibukigourd.profile.none": "暂无自定义档案",
   "ibukigourd.profile.create": "新建…",
-  "ibukigourd.profile.remove": "删除",
-  "ibukigourd.profile.remove_confirm": "删除自定义档案「%s」？",
   "ibukigourd.profile.name": "名称",
   "ibukigourd.profile.name_hint": "输入档案名称",
   "ibukigourd.profile.start_from": "起始来源",
@@ -226,5 +223,5 @@
   "ibukigourd.profile.start_copy_global": "全量复制全局配置",
   "ibukigourd.profile.start_delta": "增量",
   "ibukigourd.profile.start_merged": "全部（合并全局）",
-  "ibukigourd.profile.invalid_name": "名称无效或已存在"
+  "ibukigourd.profile.create_action": "新建"
 }

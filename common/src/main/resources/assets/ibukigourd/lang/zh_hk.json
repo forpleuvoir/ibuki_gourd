@@ -202,12 +202,9 @@
   "ibukigourd.profile.current": "目前設定",
   "ibukigourd.profile.global": "全域",
   "ibukigourd.profile.custom": "自訂",
-  "ibukigourd.profile.custom_selected": "自訂：%s",
   "ibukigourd.profile.dialog_title": "選擇自訂檔案",
   "ibukigourd.profile.none": "尚無自訂檔案",
   "ibukigourd.profile.create": "新建…",
-  "ibukigourd.profile.remove": "刪除",
-  "ibukigourd.profile.remove_confirm": "刪除自訂檔案「%s」？",
   "ibukigourd.profile.name": "名稱",
   "ibukigourd.profile.name_hint": "輸入檔案名稱",
   "ibukigourd.profile.start_from": "起始來源",
@@ -218,5 +215,5 @@
   "ibukigourd.profile.start_copy_global": "全量複製全域設定",
   "ibukigourd.profile.start_delta": "增量",
   "ibukigourd.profile.start_merged": "全部（合併全域）",
-  "ibukigourd.profile.invalid_name": "名稱無效或已存在"
+  "ibukigourd.profile.create_action": "新建"
 }

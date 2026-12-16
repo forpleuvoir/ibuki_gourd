@@ -1,0 +1,684 @@
+package moe.forpleuvoir.ibukigourd.config.profile
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import moe.forpleuvoir.ibukigourd.config.ClientModConfigManager
+import moe.forpleuvoir.ibukigourd.util.logger
+import moe.forpleuvoir.nebula.config.Config
+import moe.forpleuvoir.nebula.config.flat
+import moe.forpleuvoir.nebula.config.inherit
+import moe.forpleuvoir.nebula.config.path
+import moe.forpleuvoir.nebula.config.source.LocalFileSource
+import moe.forpleuvoir.nebula.config.util.getPath
+import moe.forpleuvoir.nebula.config.util.putPath
+import moe.forpleuvoir.nebula.serialization.base.SerializeElement
+import moe.forpleuvoir.nebula.serialization.base.SerializeObject
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.IdentityHashMap
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** 当前生效的配置：全局，或某个自定义档案。 */
+sealed interface ProfileSelection {
+    data object Global : ProfileSelection
+    data class Custom(val name: String) : ProfileSelection
+}
+
+/** 新建自定义档案时的起始来源。 */
+sealed interface ProfileStart {
+    /** 空档案：不写任何条目，全部继承全局。 */
+    data object Empty : ProfileStart
+    /** 全量复制全局配置。 */
+    data object CopyGlobal : ProfileStart
+    /** 全部写入默认值。 */
+    data object Defaults : ProfileStart
+    /** 复制某档案已有的条目（增量）。 */
+    data class FromProfileDelta(val source: String) : ProfileStart
+    /** 复制某档案合并全局后的全部生效值（全量）。 */
+    data class FromProfileMerged(val source: String) : ProfileStart
+}
+
+/**
+ * 非配置树数据的档案参与者：与 [ClientModConfigManager] 一起加入同一个 [ConfigProfileScope]，
+ * 随选择切换同步保存 / 加载 / 新建 / 删除自己的数据。
+ *
+ * 契约：
+ * - [ProfileSelection.Global] 表示该参与者的全局数据；[ProfileStart.Empty] 表示该档案下无参与者数据（等同回退全局）。
+ * - 各方法都收到所属 scope，可用 [ConfigProfileScope.profileDir] 取得该档案的目录。
+ * - 回调里抛出的异常或返回的失败都会中止切换并触发回滚。
+ */
+interface ProfileParticipant {
+    /** 参与者标识（同一作用域内唯一）。 */
+    val id: String
+
+    /** 切出当前档案前保存当前数据。 */
+    suspend fun saveCurrent(scope: ConfigProfileScope): Result<Unit>
+
+    /** 切入目标后加载对应数据；[ProfileSelection.Global] 表示全局数据。 */
+    suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection): Result<Unit>
+
+    /** 新建档案时的起始内容（由 [start] 决定）；空档案可返回成功不做事。 */
+    suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart): Result<Unit>
+
+    /** 删除档案对应的数据。 */
+    suspend fun delete(scope: ConfigProfileScope, profile: String): Result<Unit>
+}
+
+/** 捕获异常但放行协程取消。 */
+private suspend inline fun <T> catching(block: suspend () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Throwable) {
+    Result.failure(e)
+}
+
+/**
+ * 配置档案作用域：一个 scope 拥有独立的档案名集合、当前选择、token 文件、档案根目录与参与者。
+ *
+ * 面向 IG 的 [ClientModConfigManager]（启用档案时由其 `profileScope` 参数登记）：配置树参与者是这些 manager，
+ * 其它数据由 [ProfileParticipant] 接入。只接受 [ClientModConfigManager]（其全局层与档案层由 IG 管理）；
+ * 任意 nebula `ConfigManager` 可直接用 nebula 的分层 API 自行搭建。
+ *
+ * 目录约定：`[rootDir]/profiles/[转义档案名]/[modId].[manager名].yml` 与 `[tokenFile]`（默认 `[rootDir]/selected-profile.txt`）。
+ * 切换 / 新建 / 删除 / restore / refresh 均为挂起接口，内部用互斥锁串行化，可在任意线程调用，结果以 [Result] 返回。
+ *
+ * @param id 作用域标识（日志用）
+ * @param rootDir 作用域根目录（档案根 `profiles/` 与默认 token 都在它下面）
+ * @param tokenFile 上次选择的持久化文件，内容 `global` 或 `profile:[name]`
+ */
+class ConfigProfileScope(
+    val id: String,
+    val rootDir: Path,
+    val tokenFile: Path = rootDir.resolve("selected-profile.txt"),
+) {
+
+    private val log = logger()
+
+    private val mutex = Mutex()
+
+    private val asyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 保护 [managers] / [participants] / [restored] / [listeners] / [errorListeners] 的登记与快照。 */
+    private val stateLock = Any()
+
+    private val managers = mutableListOf<ClientModConfigManager>()
+
+    private val participants = mutableListOf<ProfileParticipant>()
+
+    private val listeners = mutableListOf<(ProfileSelection, ProfileSelection) -> Unit>()
+
+    private val errorListeners = mutableListOf<(Throwable) -> Unit>()
+
+    private val mounted = IdentityHashMap<ClientModConfigManager, LocalFileSource>()
+
+    private val _selection = MutableStateFlow<ProfileSelection>(ProfileSelection.Global)
+
+    /** 当前选择。 */
+    val selection: StateFlow<ProfileSelection> = _selection.asStateFlow()
+
+    private val _profileNames = MutableStateFlow<List<String>>(emptyList())
+
+    /** 已有自定义档案名（升序）。 */
+    val profileNames: StateFlow<List<String>> = _profileNames.asStateFlow()
+
+    /** 最近一次生效过的自定义档案名。 */
+    @Volatile
+    var lastProfileName: String? = null
+        private set
+
+    /** [restore] 是否已执行过。 */
+    @Volatile
+    var restored: Boolean = false
+        private set
+
+    /** 档案根目录：`[rootDir]/profiles`。 */
+    val profilesDir: Path get() = rootDir.resolve("profiles")
+
+    init {
+        createdScopes += this
+    }
+
+    /** 取消内部异步作用域（晚注册套用等）。 */
+    fun close() {
+        asyncScope.cancel()
+    }
+
+    // ---------------------------------------------------------------- 注册
+
+    /**
+     * 登记一个配置管理器作为参与者；同一实例重复登记忽略。
+     *
+     * @throws IllegalArgumentException 该 manager 的 [ClientModConfigManager.profileScope] 不是本 scope，
+     * 或本 scope 已登记同 modId + 同名 的另一 manager
+     */
+    fun register(manager: ClientModConfigManager) {
+        var schedule: Boolean
+        synchronized(stateLock) {
+            if (managers.none { it === manager }) {
+                require(manager.profileScope === this) {
+                    "manager[${manager.modId}/${manager.name}] 的 profileScope 不是 scope[$id]"
+                }
+                require(managers.none { it.modId == manager.modId && it.name == manager.name }) {
+                    "scope[$id] 已登记同名 manager：${manager.modId}/${manager.name}"
+                }
+                managers += manager
+            }
+            schedule = restored
+        }
+        if (schedule) scheduleManagerApply(manager)
+    }
+
+    /** 登记一个非配置树的数据参与者；同一 [ProfileParticipant.id] 重复登记忽略。 */
+    fun register(participant: ProfileParticipant) {
+        var schedule: Boolean
+        synchronized(stateLock) {
+            if (participants.none { it.id == participant.id }) participants += participant
+            schedule = restored
+        }
+        if (schedule) scheduleParticipantActivate(participant)
+    }
+
+    /** 监听选择切换（切出 → 切入）；回调在切换协程里同步调用。返回退订句柄。 */
+    fun onSelectionChanged(listener: (from: ProfileSelection, to: ProfileSelection) -> Unit): () -> Unit {
+        synchronized(stateLock) { listeners += listener }
+        return { synchronized(stateLock) { listeners -= listener } }
+    }
+
+    /** 监听内部异步操作（晚注册套用等）的失败；返回退订句柄。 */
+    fun onAsyncError(listener: (Throwable) -> Unit): () -> Unit {
+        synchronized(stateLock) { errorListeners += listener }
+        return { synchronized(stateLock) { errorListeners -= listener } }
+    }
+
+    private fun managersSnapshot(): List<ClientModConfigManager> = synchronized(stateLock) { managers.toList() }
+
+    private fun participantsSnapshot(): List<ProfileParticipant> = synchronized(stateLock) { participants.toList() }
+
+    // ---------------------------------------------------------------- 目录 / 名称
+
+    /** 某档案的目录：`[profilesDir]/[转义名]`。 */
+    fun profileDir(name: String): Path = profilesDir.resolve(escapeName(name))
+
+    /** 档案名转义为目录名：非法字符与 `%` 按 UTF-8 字节编码为 `%XX`。 */
+    fun escapeName(name: String): String {
+        val sb = StringBuilder()
+        for (ch in name) {
+            if (ch == '%' || ch in ILLEGAL_CHARS || ch.code < 0x20) {
+                for (b in ch.toString().toByteArray(StandardCharsets.UTF_8)) {
+                    sb.append('%').append("%02X".format(b.toInt() and 0xFF))
+                }
+            } else sb.append(ch)
+        }
+        return sb.toString()
+    }
+
+    /** 目录名还原为档案名。 */
+    fun unescapeName(escaped: String): String {
+        if ('%' !in escaped) return escaped
+        val bytes = ByteArrayOutputStream()
+        var i = 0
+        while (i < escaped.length) {
+            val c = escaped[i]
+            if (c == '%' && i + 2 < escaped.length) {
+                val v = escaped.substring(i + 1, i + 3).toIntOrNull(16)
+                if (v != null) {
+                    bytes.write(v)
+                    i += 3
+                    continue
+                }
+            }
+            val bs = c.toString().toByteArray(StandardCharsets.UTF_8)
+            bytes.write(bs, 0, bs.size)
+            i++
+        }
+        return bytes.toString(StandardCharsets.UTF_8)
+    }
+
+    private suspend fun refreshLocked() {
+        val dir = profilesDir
+        val names = LinkedHashSet<String>()
+        catching {
+            withContext(Dispatchers.IO) {
+                if (Files.isDirectory(dir)) {
+                    Files.list(dir).use { stream ->
+                        stream.forEach { p -> if (Files.isDirectory(p)) names += unescapeName(p.fileName.toString()) }
+                    }
+                }
+            }
+        }.onFailure { log.error("[$id] 扫描档案目录失败: $dir", it) }
+        _profileNames.value = names.sorted()
+    }
+
+    /** 重新扫描档案根目录，刷新 [profileNames]（挂起，内部走 IO；在互斥锁内执行）。 */
+    suspend fun refresh(): Result<Unit> = mutex.withLock {
+        refreshLocked()
+        Result.success(Unit)
+    }
+
+    // ---------------------------------------------------------------- 选择状态
+
+    /** 启动恢复：读 token 并按它初始化各参与者；不调用 saveCurrent。 */
+    suspend fun restore(): Result<Unit> = mutex.withLock {
+        if (restored) return@withLock Result.success(Unit)
+        refreshLocked()
+        val parsed = readToken()?.let(::parseToken)
+        val names = _profileNames.value
+        val target = when {
+            parsed is ProfileSelection.Custom && parsed.name !in names -> ProfileSelection.Global
+            parsed != null -> parsed
+            else -> ProfileSelection.Global
+        }
+        val managersBefore = managersSnapshot()
+        val participantsBefore = participantsSnapshot()
+        val result = applySelection(target, initial = true, persistToken = parsed != target)
+        synchronized(stateLock) { restored = true }
+        // restore 期间并发登记的新参与者：按当前选择补做一次套用
+        for (m in managersSnapshot()) {
+            if (managersBefore.none { it === m }) applyToManagerLocked(m)
+        }
+        for (p in participantsSnapshot()) {
+            if (participantsBefore.none { it.id == p.id }) {
+                catching { p.activate(this, _selection.value) }.getOrElse { Result.failure(it) }.onFailure {
+                    reportAsyncError(IllegalStateException("加载档案数据失败[${p.id}]", it))
+                }
+            }
+        }
+        result
+    }
+
+    /** 切到全局。 */
+    suspend fun selectGlobal(): Result<Unit> = mutex.withLock {
+        applySelection(ProfileSelection.Global, initial = false, persistToken = true)
+    }
+
+    /** 切到某自定义档案（先刷新并确认档案目录真实存在）。 */
+    suspend fun selectProfile(name: String): Result<Unit> = mutex.withLock {
+        refreshLocked()
+        val exists = withContext(Dispatchers.IO) { Files.isDirectory(profileDir(name)) }
+        if (name !in _profileNames.value || !exists) {
+            return@withLock Result.failure(IllegalArgumentException("档案不存在：$name"))
+        }
+        applySelection(ProfileSelection.Custom(name), initial = false, persistToken = true)
+    }
+
+    /**
+     * 切换选择：prepare（保存当前 + 预载新层）→ commit（先提交 manager 层栈，再激活参与者）→ 失败回滚。
+     * 任一步失败返回错误并保持切换前状态。
+     */
+    private suspend fun applySelection(target: ProfileSelection, initial: Boolean, persistToken: Boolean): Result<Unit> {
+        val current = _selection.value
+        if (!initial && target == current) {
+            val tokenError = if (persistToken) writeToken(tokenOf(target)).exceptionOrNull() else null
+            return if (tokenError != null) {
+                Result.failure(IllegalStateException("写入选择记录失败：$tokenFile", tokenError))
+            } else Result.success(Unit)
+        }
+
+        val managersSnapshot = managersSnapshot()
+        val participantsSnapshot = participantsSnapshot()
+
+        // ---- prepare 1：保存当前状态
+        if (!initial) {
+            for (p in participantsSnapshot) {
+                val r = catching { p.saveCurrent(this) }.getOrElse { Result.failure(it) }
+                if (r.isFailure) return Result.failure(IllegalStateException("保存档案数据失败[${p.id}]", r.exceptionOrNull()))
+            }
+            for (m in managersSnapshot) {
+                if (m.sources[GLOBAL_KEY] == null) continue
+                val failures = catching { m.saveDirty() }.getOrElse { mapOf("save" to it) }
+                if (failures.isNotEmpty()) {
+                    val first = failures.entries.first()
+                    return Result.failure(IllegalStateException("保存配置层失败[${m.modId}/${m.name}:${first.key}]", first.value))
+                }
+            }
+        }
+
+        // ---- prepare 2：预载新档案层（全部 load 成功才动栈）
+        val prepared = IdentityHashMap<ClientModConfigManager, LocalFileSource>()
+        if (target is ProfileSelection.Custom) {
+            for (m in managersSnapshot) {
+                if (m.sources[GLOBAL_KEY] == null) continue
+                val r = loadProfileSource(m, target.name)
+                if (r.isFailure) return Result.failure(r.exceptionOrNull() ?: IllegalStateException("加载档案[${target.name}]失败"))
+                prepared[m] = r.getOrThrow()
+            }
+        }
+
+        // 旧挂载层快照，供回滚使用
+        val previousMounted = IdentityHashMap<ClientModConfigManager, LocalFileSource>()
+        synchronized(stateLock) { previousMounted.putAll(mounted) }
+
+        // ---- commit 1：提交 manager 层栈（成功后参与者 activate 能看到新档案的值）
+        try {
+            for (m in managersSnapshot) commitManager(m, target, prepared[m])
+        } catch (e: Throwable) {
+            rollbackManagers(managersSnapshot, current, previousMounted)
+            return Result.failure(IllegalStateException("切换配置档案失败", e))
+        }
+
+        // ---- commit 2：激活非配置参与者；失败则回滚参与者与 manager 层栈
+        val activated = mutableListOf<ProfileParticipant>()
+        var failure: Throwable? = null
+        for (p in participantsSnapshot) {
+            val r = catching { p.activate(this, target) }.getOrElse { Result.failure(it) }
+            if (r.isFailure) {
+                failure = IllegalStateException("加载档案数据失败[${p.id}]", r.exceptionOrNull())
+                break
+            }
+            activated += p
+        }
+        if (failure != null) {
+            val rollbackErrors = mutableListOf<Throwable>()
+            for (q in activated.asReversed()) {
+                catching { q.activate(this, current) }.getOrElse { Result.failure(it) }.onFailure { rollbackErrors += it }
+            }
+            rollbackManagers(managersSnapshot, current, previousMounted)
+            rollbackErrors.firstOrNull()?.let { failure.addSuppressed(it) }
+            return Result.failure(failure)
+        }
+
+        _selection.value = target
+        if (target is ProfileSelection.Custom) lastProfileName = target.name
+
+        val tokenFailure = if (persistToken) writeToken(tokenOf(target)).exceptionOrNull() else null
+        if (current != target) notifySelectionChanged(current, target)
+
+        return if (tokenFailure != null) {
+            Result.failure(IllegalStateException("选择已切换，但写入选择记录失败：$tokenFile", tokenFailure))
+        } else Result.success(Unit)
+    }
+
+    private fun rollbackManagers(
+        managersSnapshot: List<ClientModConfigManager>,
+        current: ProfileSelection,
+        previousMounted: IdentityHashMap<ClientModConfigManager, LocalFileSource>,
+    ) {
+        for (m in managersSnapshot) {
+            val old = previousMounted[m]
+            runCatching { commitManager(m, current, old) }
+        }
+    }
+
+    private fun commitManager(manager: ClientModConfigManager, target: ProfileSelection, source: LocalFileSource?) {
+        if (manager.sources[GLOBAL_KEY] == null) return
+        manager.sources.remove(PROFILE_KEY)
+        if (target is ProfileSelection.Custom && source != null) {
+            manager.sources.push(source, 0)
+            manager.sources.writeTarget = source
+            synchronized(stateLock) { mounted[manager] = source }
+        } else {
+            manager.sources.writeTarget = manager.sources[GLOBAL_KEY]
+            synchronized(stateLock) { mounted.remove(manager) }
+        }
+        manager.resolve()
+    }
+
+    private suspend fun loadProfileSource(manager: ClientModConfigManager, name: String): Result<LocalFileSource> {
+        val dir = profileDir(name)
+        val exists = withContext(Dispatchers.IO) { Files.isDirectory(dir) }
+        if (!exists) return Result.failure(IllegalStateException("档案目录不存在：$dir"))
+        val source = manager.profileSource(dir)
+        val loaded = catching { source.load() }.getOrElse { Result.failure(it) }
+        loaded.onFailure {
+            return Result.failure(IllegalStateException("加载档案[$name]配置失败[${manager.modId}/${manager.name}]", it))
+        }
+        if (source.document == null) {
+            return Result.failure(IllegalStateException("档案[$name]的配置文档未能载入[${manager.modId}/${manager.name}]"))
+        }
+        return Result.success(source)
+    }
+
+    // ---------------------------------------------------------------- 新建 / 删除
+
+    /** 新建自定义档案（不切换选择）；名称非法 / 重名 / 任一步写入失败时返回错误并回滚。 */
+    suspend fun createProfile(name: String, start: ProfileStart): Result<Unit> = mutex.withLock {
+        refreshLocked()
+        val trimmed = name.trim()
+        validateNewName(trimmed, _profileNames.value).exceptionOrNull()?.let { return Result.failure(it) }
+
+        val managersSnapshot = managersSnapshot()
+        val participantsSnapshot = participantsSnapshot()
+        val dir = profileDir(trimmed)
+        val createdParticipants = mutableListOf<ProfileParticipant>()
+
+        suspend fun rollback() {
+            for (p in createdParticipants.asReversed()) catching { p.delete(this, trimmed) }
+            catching { withContext(Dispatchers.IO) { dir.toFile().deleteRecursively() } }
+        }
+
+        // 1) 配置树文档
+        if (start != ProfileStart.Empty) {
+            for (m in managersSnapshot) {
+                val doc = catching { buildDocument(m, start) }.getOrElse {
+                    rollback()
+                    return Result.failure(IllegalStateException("生成档案起始内容失败[${m.modId}/${m.name}]", it))
+                }
+                catching { m.writeProfileDocument(dir, doc) }.onFailure {
+                    rollback()
+                    return Result.failure(IllegalStateException("写入档案配置失败[${m.modId}/${m.name}]", it))
+                }
+            }
+        }
+        catching { withContext(Dispatchers.IO) { Files.createDirectories(dir) } }.onFailure {
+            rollback()
+            return Result.failure(IllegalStateException("创建档案目录失败：$dir", it))
+        }
+
+        // 2) 其他参与者
+        for (p in participantsSnapshot) {
+            val r = catching { p.create(this, trimmed, start) }.getOrElse { Result.failure(it) }
+            if (r.isFailure) {
+                rollback()
+                return Result.failure(IllegalStateException("创建档案数据失败[${p.id}]", r.exceptionOrNull()))
+            }
+            createdParticipants += p
+        }
+
+        refreshLocked()
+        if (trimmed !in _profileNames.value) {
+            rollback()
+            return Result.failure(IllegalStateException("档案创建后未出现在档案列表中：$trimmed"))
+        }
+        Result.success(Unit)
+    }
+
+    /** 删除自定义档案；若正在使用则先切回全局（切换失败则中止删除），删除失败如实返回错误。 */
+    suspend fun deleteProfile(name: String): Result<Unit> = mutex.withLock {
+        refreshLocked()
+        if (name !in _profileNames.value) {
+            return@withLock Result.failure(IllegalArgumentException("档案不存在：$name"))
+        }
+
+        if (_selection.value == ProfileSelection.Custom(name)) {
+            val switched = applySelection(ProfileSelection.Global, initial = false, persistToken = true)
+            if (switched.isFailure) return@withLock switched
+        }
+
+        val errors = mutableListOf<Pair<String, Throwable>>()
+        for (p in participantsSnapshot()) {
+            val r = catching { p.delete(this, name) }.getOrElse { Result.failure(it) }
+            if (r.isFailure) errors += p.id to (r.exceptionOrNull() ?: IllegalStateException("delete failed"))
+        }
+        val dir = profileDir(name)
+        catching {
+            withContext(Dispatchers.IO) {
+                if (Files.exists(dir)) {
+                    val deleted = dir.toFile().deleteRecursively()
+                    if (!deleted && Files.exists(dir)) error("删除目录失败：$dir")
+                }
+            }
+        }.onFailure { errors += "profiles" to it }
+        refreshLocked()
+        if (errors.isNotEmpty()) {
+            Result.failure(IllegalStateException("删除档案失败：${errors.joinToString { it.first }}", errors.first().second))
+        } else Result.success(Unit)
+    }
+
+    private fun validateNewName(name: String, existing: List<String>): Result<Unit> {
+        if (name.isEmpty()) return Result.failure(IllegalArgumentException("档案名不能为空"))
+        if (name.any { it in ILLEGAL_CHARS || it.code < 0x20 }) {
+            return Result.failure(IllegalArgumentException("档案名不能包含 \\ / : * ? \" < > | 或控制字符"))
+        }
+        if (name.endsWith('.')) return Result.failure(IllegalArgumentException("档案名不能以 '.' 结尾"))
+        val base = name.substringBefore('.').trim().uppercase(Locale.ROOT)
+        if (base in RESERVED_NAMES) return Result.failure(IllegalArgumentException("档案名是 Windows 保留名：$name"))
+        val lower = name.lowercase(Locale.ROOT)
+        if (existing.any { it.lowercase(Locale.ROOT) == lower }) {
+            return Result.failure(IllegalArgumentException("已存在同名档案：$name"))
+        }
+        return Result.success(Unit)
+    }
+
+    private suspend fun buildDocument(manager: ClientModConfigManager, start: ProfileStart): SerializeObject = when (start) {
+        ProfileStart.Empty -> SerializeObject()
+        ProfileStart.CopyGlobal -> manager.globalSource.document?.deepCopy() ?: SerializeObject()
+        ProfileStart.Defaults -> SerializeObject().also { doc ->
+            for (node in manager.leafConfigs()) doc.putPath(node.path, node.defaultElement())
+        }
+        is ProfileStart.FromProfileDelta -> readProfileDocument(manager, start.source).deepCopy()
+        is ProfileStart.FromProfileMerged -> SerializeObject().also { doc ->
+            val src = readProfileDocument(manager, start.source)
+            val glob = manager.globalSource.document
+            for (node in manager.leafConfigs()) {
+                val element = src.getPath(node.path) ?: glob?.getPath(node.path) ?: node.defaultElement()
+                doc.putPath(node.path, element)
+            }
+        }
+    }
+
+    private suspend fun readProfileDocument(manager: ClientModConfigManager, profileName: String): SerializeObject {
+        val source = manager.profileSource(profileDir(profileName))
+        source.load().getOrThrow()
+        return source.document ?: error("档案[$profileName]的配置文档未能载入")
+    }
+
+    private fun ClientModConfigManager.leafConfigs(): List<Config<*>> = flat.filterIsInstance<Config<*>>()
+
+    private fun Config<*>.defaultElement(): SerializeElement = defaultElementOf(this)
+
+    private fun <C> defaultElementOf(config: Config<C>): SerializeElement = config.serializationOf(config.defaultValue)
+
+    // ---------------------------------------------------------------- 晚注册套用
+
+    private fun scheduleManagerApply(manager: ClientModConfigManager) {
+        asyncScope.launch { mutex.withLock { applyToManagerLocked(manager) } }
+    }
+
+    private suspend fun applyToManagerLocked(manager: ClientModConfigManager) {
+        if (manager.sources[GLOBAL_KEY] == null) return
+        val target = _selection.value
+        if (target is ProfileSelection.Custom) {
+            val r = loadProfileSource(manager, target.name)
+            if (r.isFailure) {
+                reportAsyncError(r.exceptionOrNull() ?: IllegalStateException("加载档案[${target.name}]失败"))
+                return
+            }
+            commitManager(manager, target, r.getOrThrow())
+        } else {
+            commitManager(manager, target, null)
+        }
+    }
+
+    private fun scheduleParticipantActivate(participant: ProfileParticipant) {
+        asyncScope.launch {
+            mutex.withLock {
+                val target = _selection.value
+                catching { participant.activate(this@ConfigProfileScope, target) }.getOrElse { Result.failure(it) }.onFailure {
+                    reportAsyncError(IllegalStateException("加载档案数据失败[${participant.id}]", it))
+                }
+            }
+        }
+    }
+
+    private fun reportAsyncError(error: Throwable) {
+        log.error("[$id] profile async apply failed", error)
+        val snapshot = synchronized(stateLock) { errorListeners.toList() }
+        for (listener in snapshot) runCatching { listener(error) }
+    }
+
+    // ---------------------------------------------------------------- 供 UI / 重置按钮
+
+    /** 当前挂在 [manager] 上的自定义档案层；未选中自定义时为 null。 */
+    fun activeProfileSource(manager: ClientModConfigManager): LocalFileSource? =
+        if (_selection.value is ProfileSelection.Custom) synchronized(stateLock) { mounted[manager] } else null
+
+    /** 把 [config] 从当前生效的自定义档案层摘除（回落到全局）；未选中自定义档案时不做任何事。 */
+    fun inheritFromActiveProfile(config: Config<*>) {
+        val manager = config.root as? ClientModConfigManager ?: return
+        val source = activeProfileSource(manager) ?: return
+        config.inherit(source)
+    }
+
+    // ---------------------------------------------------------------- token
+
+    private fun tokenOf(selection: ProfileSelection): String = when (selection) {
+        ProfileSelection.Global -> TOKEN_GLOBAL
+        is ProfileSelection.Custom -> TOKEN_PROFILE_PREFIX + selection.name
+    }
+
+    private fun parseToken(token: String): ProfileSelection? {
+        val t = token.trim()
+        return when {
+            t.isEmpty() -> null
+            t == TOKEN_GLOBAL -> ProfileSelection.Global
+            t.startsWith(TOKEN_PROFILE_PREFIX) -> ProfileSelection.Custom(t.removePrefix(TOKEN_PROFILE_PREFIX))
+            else -> null
+        }
+    }
+
+    private fun readToken(): String? = runCatching {
+        val f = tokenFile
+        if (Files.isRegularFile(f)) Files.readString(f) else null
+    }.getOrNull()
+
+    private fun writeToken(token: String): Result<Unit> = runCatching {
+        val f = tokenFile
+        Files.createDirectories(f.parent)
+        Files.writeString(f, token)
+    }
+
+    private fun notifySelectionChanged(from: ProfileSelection, to: ProfileSelection) {
+        val snapshot = synchronized(stateLock) { listeners.toList() }
+        for (listener in snapshot) {
+            runCatching { listener(from, to) }.onFailure { log.error("[$id] profile selection listener failed", it) }
+        }
+    }
+
+    companion object {
+        const val GLOBAL_KEY = "global"
+        const val PROFILE_KEY = "profile"
+
+        private const val TOKEN_GLOBAL = "global"
+        private const val TOKEN_PROFILE_PREFIX = "profile:"
+        private const val ILLEGAL_CHARS = "\\/:*?\"<>|"
+
+        private val RESERVED_NAMES: Set<String> = buildSet {
+            addAll(listOf("CON", "PRN", "AUX", "NUL"))
+            for (i in 1..9) {
+                add("COM$i")
+                add("LPT$i")
+            }
+        }
+
+        private val createdScopes = CopyOnWriteArrayList<ConfigProfileScope>()
+
+        /** 已创建且至少登记了一个参与者的作用域（供客户端启动时统一恢复，含仅登记了 participant 的 scope）。 */
+        internal fun restorableScopes(): List<ConfigProfileScope> = createdScopes.filter { scope ->
+            synchronized(scope.stateLock) { scope.managers.isNotEmpty() || scope.participants.isNotEmpty() }
+        }
+    }
+}

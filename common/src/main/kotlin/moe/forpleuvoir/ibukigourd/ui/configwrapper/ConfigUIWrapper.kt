@@ -3,6 +3,7 @@ package moe.forpleuvoir.ibukigourd.ui.configwrapper
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import moe.forpleuvoir.ibukigourd.config.ClientModConfigManager
 import moe.forpleuvoir.ibukigourd.lang.IGLang
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.Text
 import moe.forpleuvoir.nebula.config.Config
@@ -176,7 +177,8 @@ object UIWrappers {
         // 管理器页（整页骨架）：同样走注册表，消费方可用 uiWrapper 接管整个配置页；
         // 后注册 ⇒ 优先级更高 —— ConfigManager 本身也是 ConfigGroup，否则会被上面那条吃掉
         register({ it is ConfigManager }) {
-            ConfigManagerWrapper(it as ConfigManager, Modifier.fillMaxSize())
+            val manager = it as ConfigManager
+            ConfigManagerWrapper(manager, Modifier.fillMaxSize(), profileScope = (manager as? ClientModConfigManager)?.profileScope)
         }
 
         // 基础类型

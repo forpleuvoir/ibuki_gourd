@@ -1,0 +1,276 @@
+package moe.forpleuvoir.ibukigourd.config.profile
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import moe.forpleuvoir.ibukigourd.config.ClientModConfigManager
+import moe.forpleuvoir.nebula.config.item.configInt
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** [ConfigProfileScope] 的行为测试：opt-in、scope 隔离、切换事务 / 回滚、晚注册套用、token 自愈、名称校验。 */
+class ConfigProfileScopeTest {
+
+    private val tempDirs = mutableListOf<Path>()
+
+    private fun tempDir(prefix: String = "ig-profile-"): Path {
+        val dir = Files.createTempDirectory(prefix)
+        tempDirs.add(dir)
+        return dir
+    }
+
+    @AfterTest
+    fun cleanup() {
+        tempDirs.forEach { runCatching { it.toFile().deleteRecursively() } }
+    }
+
+    private class TestManager(
+        modId: String,
+        name: String,
+        scope: ConfigProfileScope?,
+        private val dir: Path,
+    ) : ClientModConfigManager(modId, name, profileScope = scope) {
+        override val globalDir: Path get() = dir
+
+        val countConfig = configInt("count", 0)
+    }
+
+    /** 模拟 ClientModConfigHandler.initManager 的加载流程（init → load → 补全全局层）。 */
+    private suspend fun initAndLoad(manager: ClientModConfigManager) {
+        manager.init()
+        manager.load()
+        if (manager.globalSource.document != null) {
+            manager.materialize(manager.globalSource, missingOnly = true)
+            manager.saveDirty()
+        }
+    }
+
+    private suspend fun await(timeoutMs: Long = 3000, condition: () -> Boolean) {
+        withTimeout(timeoutMs) {
+            while (!condition()) delay(10)
+        }
+    }
+
+    // ---------------------------------------------------------------- 1. opt-in
+
+    @Test
+    fun `unscoped manager stays on legacy single file and is not registered to any scope`(): Unit = runBlocking {
+        val dir = tempDir("unscoped-")
+        val scope = ConfigProfileScope("unscoped-scope", tempDir("unscoped-scope-"))
+        val manager = TestManager("modx", "config", null, dir)
+        assertNull(manager.profileScope)
+        initAndLoad(manager)
+        assertTrue(ConfigProfileScope.restorableScopes().none { it === scope })
+        assertFalse(Files.exists(scope.profilesDir))
+        assertFalse(Files.exists(scope.tokenFile))
+    }
+
+    // ---------------------------------------------------------------- 2. 共享 scope 同名 manager
+
+    @Test
+    fun `shared scope namespaces same-name managers by modId and rejects duplicate manager identity`(): Unit = runBlocking {
+        val root = tempDir("shared-")
+        val scope = ConfigProfileScope("shared", root)
+        val a = TestManager("moda", "config", scope, tempDir("shared-a-"))
+        val b = TestManager("modb", "config", scope, tempDir("shared-b-"))
+        initAndLoad(a)
+        initAndLoad(b)
+        assertTrue(scope.restore().isSuccess)
+
+        assertTrue(scope.createProfile("PvP", ProfileStart.Defaults).isSuccess)
+        val profileDir = scope.profileDir("PvP")
+        assertTrue(Files.isRegularFile(profileDir.resolve("moda.config.yml")))
+        assertTrue(Files.isRegularFile(profileDir.resolve("modb.config.yml")))
+        assertEquals(ProfileSelection.Global, scope.selection.value)
+
+        // 同 scope 同 modId + 同名 的第二个 manager 登记时 fail-fast
+        val dup = TestManager("moda", "config", scope, tempDir("shared-dup-"))
+        assertFailsWith<IllegalArgumentException> { scope.register(dup) }
+    }
+
+    @Test
+    fun `registering a manager whose profileScope is another scope throws`() {
+        val scopeA = ConfigProfileScope("scope-a", tempDir("sa-"))
+        val scopeB = ConfigProfileScope("scope-b", tempDir("sb-"))
+        val manager = TestManager("moda", "config", scopeA, tempDir("sa-cfg-"))
+        assertFailsWith<IllegalArgumentException> { scopeB.register(manager) }
+    }
+
+    // ---------------------------------------------------------------- 3. restore 失败 + token 自愈
+
+    @Test
+    fun `restore failure keeps Global and a no-op selectGlobal rewrites stale token`(): Unit = runBlocking {
+        val root = tempDir("corrupt-")
+        val scope = ConfigProfileScope("corrupt", root)
+        val manager = TestManager("moda", "config", scope, tempDir("corrupt-global-"))
+        initAndLoad(manager)
+
+        val bad = scope.profileDir("bad")
+        Files.createDirectories(bad)
+        Files.writeString(bad.resolve("moda.config.yml"), "count: [1, 2")
+        Files.writeString(scope.tokenFile, "profile:bad")
+
+        assertTrue(scope.restore().isFailure)
+        assertEquals(ProfileSelection.Global, scope.selection.value)
+        assertEquals("profile:bad", Files.readString(scope.tokenFile))
+        assertNull(scope.activeProfileSource(manager))
+
+        // 选择已是 Global → 命中 no-op 分支，但仍应把 token 修回 global
+        assertTrue(scope.selectGlobal().isSuccess)
+        assertEquals(ProfileSelection.Global, scope.selection.value)
+        assertEquals("global", Files.readString(scope.tokenFile))
+    }
+
+    // ---------------------------------------------------------------- 4. 晚注册套用当前选择
+
+    @Test
+    fun `late registered manager and participant receive the current selection`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("late", tempDir("late-"))
+        val a = TestManager("moda", "config", scope, tempDir("late-a-"))
+        initAndLoad(a)
+        assertTrue(scope.restore().isSuccess)
+        assertTrue(scope.createProfile("P", ProfileStart.Defaults).isSuccess)
+        // 在 P 里写一个与全局不同的值
+        assertTrue(scope.selectProfile("P").isSuccess)
+        a.countConfig.setValue(7)
+        assertTrue(scope.selectGlobal().isSuccess)
+        assertTrue(scope.selectProfile("P").isSuccess)
+        assertEquals(7, a.countConfig.getValue())
+
+        // 晚注册 manager：init 时自动登记，异步套用当前选择（挂上 P 的档案层）
+        val b = TestManager("modb", "config", scope, tempDir("late-b-"))
+        initAndLoad(b)
+        await { scope.activeProfileSource(b) != null }
+        // 既有档案里没有 b 的条目 → 继承全局（0）
+        assertEquals(0, b.countConfig.getValue())
+        // 在 P 下写入 b 的值 → 落到 b 的档案层文件；切全局/切回 P 值随之变化
+        b.countConfig.setValue(9)
+        assertEquals(9, b.countConfig.getValue())
+        // 切回全局时先把脏层写盘 → b 的档案文件生成
+        assertTrue(scope.selectGlobal().isSuccess)
+        assertEquals(0, b.countConfig.getValue())
+        assertTrue(Files.isRegularFile(scope.profileDir("P").resolve("modb.config.yml")))
+        assertTrue(scope.selectProfile("P").isSuccess)
+        assertEquals(9, b.countConfig.getValue())
+
+        // 晚注册 participant：异步 activate 当前选择
+        val seen = mutableListOf<ProfileSelection>()
+        val participant = object : ProfileParticipant {
+            override val id = "late-participant"
+            override suspend fun saveCurrent(scope: ConfigProfileScope) = Result.success(Unit)
+            override suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection): Result<Unit> {
+                synchronized(seen) { seen.add(target) }
+                return Result.success(Unit)
+            }
+            override suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart) = Result.success(Unit)
+            override suspend fun delete(scope: ConfigProfileScope, profile: String) = Result.success(Unit)
+        }
+        scope.register(participant)
+        await { synchronized(seen) { ProfileSelection.Custom("P") in seen } }
+    }
+
+    // ---------------------------------------------------------------- 5. participant 失败回滚
+
+    @Test
+    fun `participant activate failure rolls back manager stack and re-activates previous selection`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("rollback", tempDir("rollback-"))
+        val manager = TestManager("moda", "config", scope, tempDir("rollback-global-"))
+        initAndLoad(manager)
+        val calls = mutableListOf<String>()
+        var failOn: ProfileSelection? = null
+        val participant = object : ProfileParticipant {
+            override val id = "p"
+            override suspend fun saveCurrent(scope: ConfigProfileScope): Result<Unit> {
+                synchronized(calls) { calls.add("save") }
+                return Result.success(Unit)
+            }
+            override suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection): Result<Unit> {
+                synchronized(calls) { calls.add("activate:$target") }
+                return if (target == failOn) Result.failure(IllegalStateException("boom")) else Result.success(Unit)
+            }
+            override suspend fun create(scope: ConfigProfileScope, profile: String, start: ProfileStart) = Result.success(Unit)
+            override suspend fun delete(scope: ConfigProfileScope, profile: String) = Result.success(Unit)
+        }
+        scope.register(participant)
+        assertTrue(scope.restore().isSuccess)
+        assertTrue(scope.createProfile("P", ProfileStart.Defaults).isSuccess)
+        assertTrue(scope.selectProfile("P").isSuccess)
+        manager.countConfig.setValue(7)
+        assertEquals(7, manager.countConfig.getValue())
+        assertTrue(scope.selectGlobal().isSuccess)
+        assertEquals(0, manager.countConfig.getValue())
+
+        failOn = ProfileSelection.Custom("P")
+        val r = scope.selectProfile("P")
+        assertTrue(r.isFailure)
+        assertEquals(ProfileSelection.Global, scope.selection.value)
+        assertEquals(0, manager.countConfig.getValue())
+        assertNull(scope.activeProfileSource(manager))
+        // 回滚时对 participant 重新 activate(Global)
+        val activateGlobalCalls = synchronized(calls) { calls.count { it == "activate:Global" } }
+        assertTrue(activateGlobalCalls >= 2, "expected rollback activate(Global), calls=$calls")
+    }
+
+    // ---------------------------------------------------------------- 6. 幽灵档案（缓存残留）
+
+    @Test
+    fun `deleted profile directory cannot be selected even if name was cached`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("ghost", tempDir("ghost-"))
+        val manager = TestManager("moda", "config", scope, tempDir("ghost-global-"))
+        initAndLoad(manager)
+        assertTrue(scope.restore().isSuccess)
+        assertTrue(scope.createProfile("P", ProfileStart.Defaults).isSuccess)
+        scope.profileDir("P").toFile().deleteRecursively()
+        assertTrue(scope.selectProfile("P").isFailure)
+        assertEquals(ProfileSelection.Global, scope.selection.value)
+        assertEquals("global", Files.readString(scope.tokenFile))
+    }
+
+    @Test
+    fun `concurrent refresh and selection keep selection and token consistent`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("concurrent", tempDir("concurrent-"))
+        val manager = TestManager("moda", "config", scope, tempDir("concurrent-global-"))
+        initAndLoad(manager)
+        assertTrue(scope.restore().isSuccess)
+        assertTrue(scope.createProfile("P", ProfileStart.Empty).isSuccess)
+        coroutineScope {
+            repeat(10) { launch(Dispatchers.IO) { scope.refresh() } }
+            launch(Dispatchers.IO) { scope.selectProfile("P") }
+            launch(Dispatchers.IO) { scope.selectGlobal() }
+            launch(Dispatchers.IO) { scope.selectProfile("P") }
+        }
+        val sel = scope.selection.value
+        val expectedToken = if (sel is ProfileSelection.Custom) "profile:${sel.name}" else "global"
+        assertEquals(expectedToken, Files.readString(scope.tokenFile))
+        assertEquals(setOf("P"), scope.profileNames.value.toSet())
+    }
+
+    // ---------------------------------------------------------------- 7. 名称校验
+
+    @Test
+    fun `profile name validation rejects reserved names trailing dot and case-insensitive duplicates`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("names", tempDir("names-"))
+        val manager = TestManager("moda", "config", scope, tempDir("names-global-"))
+        initAndLoad(manager)
+        assertTrue(scope.restore().isSuccess)
+        assertTrue(scope.createProfile("PvP", ProfileStart.Empty).isSuccess)
+        assertTrue(scope.createProfile("pvp", ProfileStart.Empty).isFailure)
+        assertTrue(scope.createProfile("CON", ProfileStart.Empty).isFailure)
+        assertTrue(scope.createProfile("com1", ProfileStart.Empty).isFailure)
+        assertTrue(scope.createProfile("bad.", ProfileStart.Empty).isFailure)
+        assertTrue(scope.createProfile("   ", ProfileStart.Empty).isFailure)
+        assertTrue(scope.createProfile("a/b", ProfileStart.Empty).isFailure)
+        assertEquals(listOf("PvP"), scope.profileNames.value)
+    }
+}

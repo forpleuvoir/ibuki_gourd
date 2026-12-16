@@ -1,39 +1,67 @@
 package moe.forpleuvoir.ibukigourd.ui.configwrapper
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import moe.forpleuvoir.ibukigourd.config.profile.ClientConfigProfiles
+import kotlinx.coroutines.launch
+import moe.forpleuvoir.ibukigourd.config.profile.ConfigProfileScope
 import moe.forpleuvoir.ibukigourd.config.profile.ProfileSelection
 import moe.forpleuvoir.ibukigourd.config.profile.ProfileStart
 import moe.forpleuvoir.ibukigourd.lang.IGLang
+import moe.forpleuvoir.ibukigourd.ui.editdialog.RemoveConfirmButton
+import moe.forpleuvoir.ibukigourd.ui.selector.SelectorItem
+import moe.forpleuvoir.ibukigourd.ui.selector.SelectorTrigger
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.AlertDialog
+import moe.forpleuvoir.ibukigourd.ui.sokitsu.Button
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.FlatButton
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.HorizontalDivider
+import moe.forpleuvoir.ibukigourd.ui.sokitsu.Icon
+import moe.forpleuvoir.ibukigourd.ui.sokitsu.Icons
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.RadioButton
-import moe.forpleuvoir.ibukigourd.ui.sokitsu.SimpleAlertDialog
+import moe.forpleuvoir.ibukigourd.ui.sokitsu.RadioButtonDefaults
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.Text
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.TextField
+import moe.forpleuvoir.ibukigourd.ui.sokitsu.tooltip.tooltip
 
 /**
- * 配置界面左列底部的「当前配置」选择器：RadioButton 三选二 —— 全局 / 自定义。
- * 点击「自定义」弹出档案选择对话框，确定后才切换。
+ * 配置界面左列底部的「当前配置」选择器：RadioButton 二选一 —— 全局 / 自定义。
+ * 点击「自定义」弹档案选择对话框，确定后才切换。所有操作经 [ConfigProfileScope] 的挂起接口执行。
  */
 @Composable
-fun ConfigProfileSelector(modifier: Modifier = Modifier) {
-    var dialogVisible by remember { mutableStateOf(false) }
-    val selection = ClientConfigProfiles.selection
+fun ConfigProfileSelector(scope: ConfigProfileScope, modifier: Modifier = Modifier) {
+    var dialogVisible by remember(scope) { mutableStateOf(false) }
+    val selection by scope.selection.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
+    var actionError by remember(scope) { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier,
@@ -41,39 +69,73 @@ fun ConfigProfileSelector(modifier: Modifier = Modifier) {
     ) {
         HorizontalDivider()
         Text(IGLang.Profile.current)
-        RadioButton(
-            selected = selection is ProfileSelection.Global,
-            onSelect = { ClientConfigProfiles.selectGlobal() },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(IGLang.Profile.global) }
-        RadioButton(
-            selected = selection is ProfileSelection.Custom,
-            onSelect = {
-                ClientConfigProfiles.refresh()
-                dialogVisible = true
+        // 横向分段：全局 | 自定义（每段等宽铺满）
+        StretchedRadioGroup(
+            selected = if (selection is ProfileSelection.Global) 0 else 1,
+            onSelect = { index ->
+                actionError = null
+                if (index == 0) {
+                    coroutineScope.launch {
+                        scope.selectGlobal().onFailure { actionError = it.message ?: it.toString() }
+                    }
+                } else {
+                    coroutineScope.launch {
+                        scope.refresh()
+                        val names = scope.profileNames.value
+                        val target = scope.lastProfileName?.takeIf { it in names } ?: names.firstOrNull()
+                        if (target != null) {
+                            scope.selectProfile(target).onFailure { actionError = it.message ?: it.toString() }
+                        } else {
+                            dialogVisible = true
+                        }
+                    }
+                }
             },
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(IGLang.Profile.custom) }
-        if (selection is ProfileSelection.Custom) {
-            Text(IGLang.Profile.customSelected(selection.name))
+            items = listOf(
+                { Text(IGLang.Profile.global) },
+                { Text(IGLang.Profile.custom) },
+            ),
+        )
+        // 切到自定义后，下方动画展开选择档案的触发件（样式同 Selector，弹出仍是选择 dialog）
+        val customName = (selection as? ProfileSelection.Custom)?.name
+        var lastCustomName by remember(scope) { mutableStateOf(customName) }
+        LaunchedEffect(customName) { if (customName != null) lastCustomName = customName }
+        AnimatedVisibility(
+            visible = customName != null,
+            enter = fadeIn(tween(160)) + expandVertically(tween(160)),
+            exit = fadeOut(tween(160)) + shrinkVertically(tween(160)),
+        ) {
+            SelectorTrigger(
+                content = { Text(customName ?: lastCustomName.orEmpty()) },
+                modifier = Modifier.fillMaxWidth(),
+                expanded = dialogVisible,
+                onClick = {
+                    coroutineScope.launch { scope.refresh() }
+                    dialogVisible = true
+                },
+            )
         }
+        actionError?.let { Text(it) }
     }
 
     if (dialogVisible) {
-        ProfileSelectDialog(onDismiss = { dialogVisible = false })
+        ProfileSelectDialog(scope = scope, onDismiss = { dialogVisible = false })
     }
 }
 
 @Composable
-private fun ProfileSelectDialog(onDismiss: () -> Unit) {
-    var creating by remember { mutableStateOf(false) }
-    var highlighted by remember {
+private fun ProfileSelectDialog(scope: ConfigProfileScope, onDismiss: () -> Unit) {
+    var creating by remember(scope) { mutableStateOf(false) }
+    val names by scope.profileNames.collectAsState()
+    var highlighted by remember(scope) {
         mutableStateOf(
-            (ClientConfigProfiles.selection as? ProfileSelection.Custom)?.name
-                ?: ClientConfigProfiles.profileNames.firstOrNull()
+            (scope.selection.value as? ProfileSelection.Custom)?.name
+                ?: scope.profileNames.value.firstOrNull()
         )
     }
-    var pendingDelete by remember { mutableStateOf<String?>(null) }
+    var error by remember(scope) { mutableStateOf<String?>(null) }
+    val coroutineScope = rememberCoroutineScope()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -82,8 +144,13 @@ private fun ProfileSelectDialog(onDismiss: () -> Unit) {
             if (!creating) {
                 FlatButton(
                     onClick = {
-                        highlighted?.let { ClientConfigProfiles.selectProfile(it) }
-                        onDismiss()
+                        val name = highlighted ?: return@FlatButton
+                        error = null
+                        coroutineScope.launch {
+                            scope.selectProfile(name)
+                                .onSuccess { onDismiss() }
+                                .onFailure { error = it.message ?: it.toString() }
+                        }
                     },
                     enabled = highlighted != null,
                 ) { Text(IGLang.Misc.confirm) }
@@ -96,57 +163,98 @@ private fun ProfileSelectDialog(onDismiss: () -> Unit) {
         },
         text = {
             if (creating) {
-                CreateProfileForm(onCreated = { onDismiss() })
+                CreateProfileForm(
+                    scope = scope,
+                    onCancel = {
+                        creating = false
+                        error = null
+                    },
+                    onCreated = { name, selectError ->
+                        highlighted = name
+                        creating = false
+                        error = selectError
+                    },
+                )
             } else {
-                val names = ClientConfigProfiles.profileNames
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (names.isEmpty()) {
-                        Text(IGLang.Profile.none)
+                    Box(Modifier.fillMaxWidth().heightIn(min = 160.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (names.isEmpty()) Text(IGLang.Profile.none)
+                            names.forEach { name ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    SelectorItem(
+                                        onClick = { highlighted = name },
+                                        selected = highlighted == name,
+                                        modifier = Modifier.weight(1f),
+                                    ) { Text(name) }
+                                    // 同行删除按钮：二次确认后删除该档案
+                                    RemoveConfirmButton(
+                                        message = name,
+                                        onConfirm = {
+                                            error = null
+                                            coroutineScope.launch {
+                                                scope.deleteProfile(name)
+                                                    .onSuccess {
+                                                        if (highlighted == name) {
+                                                            highlighted = scope.profileNames.value.firstOrNull()
+                                                        }
+                                                    }
+                                                    .onFailure { error = it.message ?: it.toString() }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            // 给右下角浮动的新建按钮留出位置
+                            Spacer(Modifier.height(48.dp))
+                        }
+                        // 浮动新建按钮：固定在列表右下角
+                        Button(
+                            onClick = {
+                                coroutineScope.launch { scope.refresh() }
+                                creating = true
+                                error = null
+                            },
+                            modifier = Modifier.align(Alignment.BottomEnd).tooltip { Text(IGLang.Profile.create) },
+                            contentPadding = ConfigControlDefaults.IconButtonPadding,
+                        ) {
+                            Icon(Icons.Add, scale = configIconScale())
+                        }
                     }
-                    names.forEach { name ->
-                        RadioButton(
-                            selected = highlighted == name,
-                            onSelect = { highlighted = name },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(name) }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FlatButton(onClick = { creating = true }) { Text(IGLang.Profile.create) }
-                        FlatButton(
-                            onClick = { pendingDelete = highlighted },
-                            enabled = highlighted != null,
-                        ) { Text(IGLang.Profile.remove) }
-                    }
+                    error?.let { Text(it) }
                 }
             }
         },
     )
-
-    pendingDelete?.let { name ->
-        SimpleAlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            onConfirmRequest = {
-                ClientConfigProfiles.deleteProfile(name)
-                pendingDelete = null
-                if (highlighted == name) highlighted = ClientConfigProfiles.profileNames.firstOrNull()
-                true
-            },
-            title = { Text(IGLang.Profile.removeConfirm(name)) },
-        )
-    }
 }
 
-/** 新建自定义档案：名称 + 起始来源（默认值 / 全局 / 其他档案）及来源子选项。 */
+/**
+ * 新建自定义档案：名称 + 起始来源（默认值 / 全局 / 其他档案）及来源子选项。
+ *
+ * @param onCancel 取消回调（返回档案列表页）
+ * @param onCreated 创建并切换成功回调，参数为新建的档案名
+ */
 @Composable
-private fun CreateProfileForm(onCreated: () -> Unit) {
+private fun CreateProfileForm(scope: ConfigProfileScope, onCancel: () -> Unit, onCreated: (String, String?) -> Unit) {
     val nameState = rememberTextFieldState()
+    val existing by scope.profileNames.collectAsState()
     var source by remember { mutableStateOf(StartSource.Defaults) }
     var globalFull by remember { mutableStateOf(false) }
-    var otherSource by remember { mutableStateOf(ClientConfigProfiles.profileNames.firstOrNull()) }
+    var otherSource by remember { mutableStateOf(existing.firstOrNull()) }
     var otherMerged by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    val existing = ClientConfigProfiles.profileNames
+    var pickingSource by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val coroutineScope = rememberCoroutineScope()
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(IGLang.Profile.name)
@@ -154,53 +262,88 @@ private fun CreateProfileForm(onCreated: () -> Unit) {
             state = nameState,
             modifier = Modifier.fillMaxWidth(),
             hint = IGLang.Profile.nameHint,
-            isError = failed,
+            isError = error != null,
         )
         Spacer(Modifier.height(4.dp))
         Text(IGLang.Profile.startFrom)
-        RadioButton(
-            selected = source == StartSource.Defaults,
-            onSelect = { source = StartSource.Defaults },
-        ) { Text(IGLang.Profile.startDefaults) }
-        RadioButton(
-            selected = source == StartSource.Global,
-            onSelect = { source = StartSource.Global },
-        ) { Text(IGLang.Profile.startGlobal) }
-        RadioButton(
-            selected = source == StartSource.Other,
-            onSelect = { source = StartSource.Other },
-            enabled = existing.isNotEmpty(),
-        ) { Text(IGLang.Profile.startOther) }
+        // 起始来源：横向分段单选（等宽铺满）
+        StretchedRadioGroup(
+            selected = source.ordinal,
+            onSelect = { index -> source = StartSource.entries[index] },
+            modifier = Modifier.fillMaxWidth(),
+            itemEnabled = { index -> index != StartSource.Other.ordinal || existing.isNotEmpty() },
+            items = listOf(
+                { Text(IGLang.Profile.startDefaults) },
+                { Text(IGLang.Profile.startGlobal) },
+                { Text(IGLang.Profile.startOther) },
+            ),
+        )
 
-        when (source) {
-            StartSource.Defaults -> {}
-            StartSource.Global -> {
-                RadioButton(selected = !globalFull, onSelect = { globalFull = false }) {
-                    Text(IGLang.Profile.startEmpty)
-                }
-                RadioButton(selected = globalFull, onSelect = { globalFull = true }) {
-                    Text(IGLang.Profile.startCopyGlobal)
-                }
-            }
-            StartSource.Other -> {
-                existing.forEach { name ->
-                    RadioButton(selected = otherSource == name, onSelect = { otherSource = name }) {
-                        Text(name)
+        // 子选项：随大类切换淡入 / 上移
+        AnimatedContent(
+            targetState = source,
+            modifier = Modifier.fillMaxWidth(),
+            transitionSpec = {
+                val duration = 160
+                (fadeIn(tween(duration)) + slideInVertically(tween(duration)) { h -> -h / 4 }) togetherWith
+                        (fadeOut(tween(duration)) + slideOutVertically(tween(duration)) { h -> h / 4 })
+            },
+            label = "profileStartOptions",
+        ) { target ->
+            when (target) {
+                StartSource.Defaults -> {}
+                StartSource.Global -> StretchedRadioGroup(
+                    selected = if (globalFull) 1 else 0,
+                    onSelect = { globalFull = it == 1 },
+                    modifier = Modifier.fillMaxWidth(),
+                    items = listOf(
+                        { Text(IGLang.Profile.startEmpty) },
+                        { Text(IGLang.Profile.startCopyGlobal) },
+                    ),
+                )
+                StartSource.Other -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // 源档案：选择器触发件，点开只读选择 dialog（只能选，不能新建 / 删除）
+                    SelectorTrigger(
+                        content = { Text(otherSource.orEmpty()) },
+                        modifier = Modifier.fillMaxWidth(),
+                        expanded = pickingSource,
+                        onClick = { pickingSource = true },
+                    )
+                    // 复制方式：横向分段单选（等宽铺满）
+                    StretchedRadioGroup(
+                        selected = if (otherMerged) 1 else 0,
+                        onSelect = { otherMerged = it == 1 },
+                        modifier = Modifier.fillMaxWidth(),
+                        items = listOf(
+                            { Text(IGLang.Profile.startDelta) },
+                            { Text(IGLang.Profile.startMerged) },
+                        ),
+                    )
+                    if (pickingSource) {
+                        ProfilePickDialog(
+                            names = existing,
+                            selected = otherSource,
+                            onConfirm = {
+                                otherSource = it
+                                pickingSource = false
+                            },
+                            onDismiss = { pickingSource = false },
+                        )
                     }
-                }
-                RadioButton(selected = !otherMerged, onSelect = { otherMerged = false }) {
-                    Text(IGLang.Profile.startDelta)
-                }
-                RadioButton(selected = otherMerged, onSelect = { otherMerged = true }) {
-                    Text(IGLang.Profile.startMerged)
                 }
             }
         }
 
-        if (failed) Text(IGLang.Profile.invalidName)
+        error?.let { Text(it) }
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FlatButton(onClick = {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FlatButton(onClick = onCancel, enabled = !submitting) { Text(IGLang.Misc.cancel) }
+            FlatButton(enabled = !submitting, onClick = {
+                val name = nameState.text.toString().trim()
                 val start = when (source) {
                     StartSource.Defaults -> ProfileStart.Defaults
                     StartSource.Global -> if (globalFull) ProfileStart.CopyGlobal else ProfileStart.Empty
@@ -208,10 +351,98 @@ private fun CreateProfileForm(onCreated: () -> Unit) {
                         if (otherMerged) ProfileStart.FromProfileMerged(it) else ProfileStart.FromProfileDelta(it)
                     } ?: ProfileStart.Empty
                 }
-                val ok = ClientConfigProfiles.createProfile(nameState.text.toString(), start)
-                failed = !ok
-                if (ok) onCreated()
-            }) { Text(IGLang.Profile.create) }
+                error = null
+                coroutineScope.launch {
+                    submitting = true
+                    try {
+                        val created = scope.createProfile(name, start)
+                        if (created.isFailure) {
+                            error = created.exceptionOrNull()?.message ?: "创建失败"
+                            return@launch
+                        }
+                        val selected = scope.selectProfile(name)
+                        // 档案已建好：无论切换成败都回到列表并高亮它，避免停留在新建表单重复提交报同名
+                        onCreated(name, selected.exceptionOrNull()?.let { it.message ?: "切换失败" })
+                    } finally {
+                        submitting = false
+                    }
+                }
+            }) { Text(IGLang.Profile.createAction) }
+        }
+    }
+}
+
+/** 选择来源档案的只读 dialog：只允许选中某个已有档案，不能新建 / 删除。 */
+@Composable
+private fun ProfilePickDialog(
+    names: List<String>,
+    selected: String?,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var highlighted by remember { mutableStateOf(selected ?: names.firstOrNull()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(IGLang.Profile.dialogTitle) },
+        confirmButton = {
+            FlatButton(
+                onClick = { highlighted?.let(onConfirm) },
+                enabled = highlighted != null,
+            ) { Text(IGLang.Misc.confirm) }
+        },
+        dismissButton = {
+            FlatButton(onClick = onDismiss) { Text(IGLang.Misc.cancel) }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                names.forEach { name ->
+                    SelectorItem(
+                        onClick = { highlighted = name },
+                        selected = highlighted == name,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(name) }
+                }
+            }
+        },
+    )
+}
+
+/**
+ * 满宽横向分段单选：全宽按段数均分（每段等宽）；选中段不可再点。
+ *
+ * @param selected 选中段下标，null = 全不选
+ * @param onSelect 点击某段回调其下标
+ * @param modifier 作用于整行
+ * @param itemEnabled 各段是否可交互
+ * @param items 各段内容，按顺序编号（决定分段纹理 left / center / right）
+ */
+@Composable
+private fun StretchedRadioGroup(
+    selected: Int?,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    itemEnabled: (Int) -> Boolean = { true },
+    items: List<@Composable () -> Unit>,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(RadioButtonDefaults.spacing),
+    ) {
+        items.forEachIndexed { index, item ->
+            RadioButton(
+                selected = selected == index,
+                onSelect = { onSelect(index) },
+                index = index,
+                count = items.size,
+                enabled = itemEnabled(index),
+                modifier = Modifier.weight(1f),
+            ) { item() }
         }
     }
 }

@@ -23,6 +23,9 @@ dependencies {
     compileOnlyApi(libs.composeMinecraft.common)
 
     testImplementation(kotlin("test-junit5"))
+    // 单测运行期需要 nebula 与 slf4j（编译期是 compileOnly / 由平台提供）
+    testImplementation(libs.nebula)
+    testImplementation("org.slf4j:slf4j-api:2.0.17")
 }
 
 tasks.test {

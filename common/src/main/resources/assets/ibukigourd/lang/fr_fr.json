@@ -22,9 +22,9 @@
   "#input": "Saisie",
   "ibukigourd.input.press_to_setting": "Appuyez pour définir",
   "ibukigourd.input.release_to_save_setting": "Relâchez pour sauvegarder",
-   "ibukigourd.input.keybind_conflict": "Conflit de touche",
-   "ibukigourd.input.keybind_setting.title": "Paramètres des touches",
-   "ibukigourd.input.keybind_setting.env": "Environnement",
+  "ibukigourd.input.keybind_conflict": "Conflit de touche",
+  "ibukigourd.input.keybind_setting.title": "Paramètres des touches",
+  "ibukigourd.input.keybind_setting.env": "Environnement",
   "ibukigourd.input.keybind_setting.env.comment": "Paramètre d'environnement pour le déclenchement",
   "ibukigourd.input.keybind_setting.trigger": "Déclencheur",
   "ibukigourd.input.keybind_setting.trigger.comment": "Mode de déclenchement de la touche",
@@ -196,12 +196,9 @@
   "ibukigourd.profile.current": "Current config",
   "ibukigourd.profile.global": "Global",
   "ibukigourd.profile.custom": "Custom",
-  "ibukigourd.profile.custom_selected": "Custom: %s",
   "ibukigourd.profile.dialog_title": "Select custom profile",
   "ibukigourd.profile.none": "No custom profiles",
   "ibukigourd.profile.create": "New…",
-  "ibukigourd.profile.remove": "Delete",
-  "ibukigourd.profile.remove_confirm": "Delete custom profile \"%s\"?",
   "ibukigourd.profile.name": "Name",
   "ibukigourd.profile.name_hint": "Enter profile name",
   "ibukigourd.profile.start_from": "Start from",
@@ -212,5 +209,5 @@
   "ibukigourd.profile.start_copy_global": "Full copy of global config",
   "ibukigourd.profile.start_delta": "Delta",
   "ibukigourd.profile.start_merged": "Full (merged with global)",
-  "ibukigourd.profile.invalid_name": "Invalid or duplicate name"
+  "ibukigourd.profile.create_action": "Create"
 }

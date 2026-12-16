@@ -17,17 +17,13 @@ object ProfileLang {
 
     inline val custom get() = lang("custom")
 
-    inline fun customSelected(name: Any) = lang("custom_selected", name)
-
     inline val dialogTitle get() = lang("dialog_title")
 
     inline val none get() = lang("none")
 
     inline val create get() = lang("create")
 
-    inline val remove get() = lang("remove")
-
-    inline fun removeConfirm(name: Any) = lang("remove_confirm", name)
+    inline val createAction get() = lang("create_action")
 
     inline val name get() = lang("name")
 
@@ -48,6 +44,4 @@ object ProfileLang {
     inline val startDelta get() = lang("start_delta")
 
     inline val startMerged get() = lang("start_merged")
-
-    inline val invalidName get() = lang("invalid_name")
 }
