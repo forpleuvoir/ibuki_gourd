@@ -2,7 +2,6 @@ package moe.forpleuvoir.ibukigourd.input
 
 import com.mojang.blaze3d.platform.InputConstants
 import moe.forpleuvoir.ibukigourd.text.MutableText
-import moe.forpleuvoir.ibukigourd.text.Translatable
 import moe.forpleuvoir.ibukigourd.text.plainText
 
 /**
@@ -34,10 +33,5 @@ enum class MouseButton(override val code: Int) : KeyCode {
 
     override val translationKey: String by lazy { InputConstants.Type.MOUSE.getOrCreate(code).name }
 
-    private val _keyNameText: MutableText by lazy {
-        when (this) {
-            LEFT, RIGHT, MIDDLE -> Translatable(translationKey)
-            else                -> Translatable("key.mouse.$code")
-        }
-    }
+    private val _keyNameText by lazy { InputConstants.Type.MOUSE.getOrCreate(code).displayName }
 }
