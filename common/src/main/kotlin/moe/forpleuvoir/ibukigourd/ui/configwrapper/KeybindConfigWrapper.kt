@@ -12,8 +12,7 @@ import moe.forpleuvoir.ibukigourd.config.item.ConfigKeybind
 import moe.forpleuvoir.ibukigourd.config.item.ConfigToggleKeybind
 import moe.forpleuvoir.ibukigourd.input.KeyCode
 import moe.forpleuvoir.ibukigourd.ui.keybind.KeyCodeSetButton
-import moe.forpleuvoir.ibukigourd.ui.keybind.KeybindSetButton
-import moe.forpleuvoir.ibukigourd.ui.keybind.KeybindSettingSetButton
+import moe.forpleuvoir.ibukigourd.ui.keybind.KeybindSetGroup
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.Switch
 import moe.forpleuvoir.nebula.config.Config
 
@@ -57,22 +56,15 @@ fun KeybindConfigWrapper(config: ConfigKeybind, modifier: Modifier = Modifier) {
     val keybind = config.getValue()
 
     ConfigRowWrapper(config, modifier, onReset = { version++ }) {
-        ConfigControlBlock(
-            action = {
-                KeybindSettingSetButton(
-                    keybindSetting = keybind.setting,
-                    onValueChange = {
+        ConfigControlBlock {
+            key(version) {
+                KeybindSetGroup(
+                    keybind = keybind,
+                    onValueChange = { version++ },
+                    onSettingChange = {
                         keybind.setFrom(it)
                         version++
                     },
-                    contentPadding = ConfigControlDefaults.IconButtonPadding
-                )
-            },
-        ) {
-            key(version) {
-                KeybindSetButton(
-                    keybind = keybind,
-                    onValueChange = { version++ },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -96,17 +88,7 @@ fun ToggleKeybindConfigWrapper(config: ConfigToggleKeybind, modifier: Modifier =
     val keybind = config.keybind
 
     ConfigRowWrapper(config, modifier, onReset = { version++ }) {
-        ConfigControlBlock(
-            action = {
-                KeybindSettingSetButton(
-                    keybindSetting = keybind.setting,
-                    onValueChange = {
-                        keybind.setFrom(it)
-                        version++
-                    },
-                )
-            },
-        ) {
+        ConfigControlBlock {
             Switch(
                 checked = enabled,
                 onCheckedChange = {
@@ -115,9 +97,13 @@ fun ToggleKeybindConfigWrapper(config: ConfigToggleKeybind, modifier: Modifier =
                 },
             )
             key(version) {
-                KeybindSetButton(
+                KeybindSetGroup(
                     keybind = keybind,
                     onValueChange = { version++ },
+                    onSettingChange = {
+                        keybind.setFrom(it)
+                        version++
+                    },
                     modifier = Modifier.weight(1f),
                 )
             }

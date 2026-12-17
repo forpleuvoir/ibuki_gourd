@@ -127,6 +127,8 @@ class RadioButtonGroupScope internal constructor() {
 
     internal class Item(
         val enabled: Boolean,
+        val weight: Float?,
+        val contentPadding: PaddingValues?,
         val content: @Composable RowScope.() -> Unit,
     )
 
@@ -136,12 +138,16 @@ class RadioButtonGroupScope internal constructor() {
      * 声明一个选项，按调用顺序编号。
      *
      * @param enabled 本段是否可交互（叠加在组级 [RadioButtonGroup.enabled] 之上）
+     * @param weight 本段在组内 Row 中的权重；null = 按内容宽度
+     * @param contentPadding 本段内容内边距；null = 使用 [RadioButtonDefaults.contentPadding]
      */
     fun item(
         enabled: Boolean = true,
+        weight: Float? = null,
+        contentPadding: PaddingValues? = null,
         content: @Composable RowScope.() -> Unit = {},
     ) {
-        items += Item(enabled, content)
+        items += Item(enabled, weight, contentPadding, content)
     }
 }
 
@@ -177,13 +183,16 @@ fun RadioButtonGroup(
         horizontalArrangement = Arrangement.spacedBy(spacing),
     ) {
         scope.items.forEachIndexed { index, item ->
+            val weight = item.weight
             RadioButton(
                 selected = selected == index,
                 onSelect = { onSelect(index) },
                 index = index,
                 count = scope.items.size,
+                modifier = if (weight != null) Modifier.weight(weight) else Modifier,
                 enabled = enabled && item.enabled,
                 colors = colors,
+                contentPadding = item.contentPadding ?: RadioButtonDefaults.contentPadding,
                 content = item.content,
             )
         }

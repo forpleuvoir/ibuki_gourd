@@ -2,6 +2,7 @@ package moe.forpleuvoir.ibukigourd.ui.keybind
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +42,7 @@ import moe.forpleuvoir.ibukigourd.ui.sokitsu.IconButton
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.IconButtonDefaults
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.Icons
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.IntField
+import moe.forpleuvoir.ibukigourd.ui.sokitsu.RadioButtonGroup
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.SimpleAlertDialog
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.Switch
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.Text
@@ -170,6 +172,113 @@ fun KeybindSetButton(
             if (inputting) captureLabel(captured) else keybind.asText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * 快捷键组合控件：按键捕获与扩展设置合并为两段 [RadioButtonGroup]。
+ * 两段均保持未选中态（selected = null），仅借用分段外观：
+ * 第一段点击进入捕获，第二段点击打开 [KeybindSettingColumn] 设置弹窗。
+ *
+ * @param keybind 目标绑定，捕获完成后由 `setKey` 写入
+ * @param onValueChange 捕获写入后回调
+ * @param onSettingChange 设置弹窗确认后回调
+ * @param modifier 应用到单选按钮组的 Modifier
+ * @param enabled 是否可用
+ * @param iconScale 设置段图标倍率
+ */
+@Composable
+fun KeybindSetGroup(
+    keybind: Keybind,
+    onValueChange: (Keybind) -> Unit = {},
+    onSettingChange: (KeybindSetting) -> Unit = {},
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    iconScale: Int = 2,
+) {
+    var inputting by remember { mutableStateOf(false) }
+    var showDialog by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(keybind.setting) }
+    val focusManager = LocalFocusManager.current
+
+    fun closeDialog() {
+        showDialog = false
+        focusManager.clearFocus()
+    }
+
+    val captured = rememberKeyCapture(
+        enabled = inputting,
+        onCaptured = { keys ->
+            keybind.setKey(*keys.toTypedArray())
+            onValueChange(keybind)
+            inputting = false
+        },
+        onCancelled = {
+            keybind.setKey()
+            onValueChange(keybind)
+            inputting = false
+        },
+    )
+    InputHandler.keybindVersion
+    val conflicted = InputHandler.detectKeyConflicts(keybind).any()
+    val scheme = LocalColorScheme.current
+
+    RadioButtonGroup(
+        selected = null,
+        onSelect = { index ->
+            when (index) {
+                0 -> if (!inputting) inputting = true
+                1 -> {
+                    editing = keybind.setting
+                    showDialog = true
+                }
+            }
+        },
+        modifier = modifier,
+        enabled = enabled,
+        colors = if (conflicted) ButtonDefaults.colors(color = scheme.error, contentColor = scheme.onError)
+        else ButtonDefaults.colors(),
+    ) {
+        item(weight = 1f) {
+            Row(
+                modifier = Modifier.tooltip(pinned = inputting) {
+                    if (inputting) CaptureHint(captured)
+                    else Text(keybind.hoverText().plainText, textAlign = TextAlign.Center)
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Keyboard)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (inputting) captureLabel(captured) else keybind.asText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        item(contentPadding = PaddingValues(2.dp)) {
+            Box(Modifier.tooltip { Text(IGLang.Misc.edit) }) {
+                Icon(Icons.Setting, scale = iconScale)
+            }
+        }
+    }
+
+    if (showDialog) {
+        SimpleAlertDialog(
+            onDismissRequest = { closeDialog() },
+            onConfirmRequest = {
+                onSettingChange(editing)
+                closeDialog()
+                true
+            },
+            title = { Text(IGLang.Input.KeybindSetting.title) },
+            content = {
+                KeybindSettingColumn(
+                    keybindSetting = editing,
+                    onValueChange = { editing = it },
+                )
+            },
         )
     }
 }
