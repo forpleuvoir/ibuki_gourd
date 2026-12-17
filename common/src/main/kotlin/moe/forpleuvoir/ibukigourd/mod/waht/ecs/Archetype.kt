@@ -47,7 +47,7 @@ class Archetype internal constructor(
             val col = columns[type]!!
             val comp = components[type]
             // 缺失组件用占位:调用方保证完整,这里防御性地写入一个标记
-            check(comp != null) { "Archetype 追加行缺少类型 $type 的组件" }
+            check(comp != null) { "Archetype row is missing a component of type $type" }
             col.add(comp)
         }
         rowToId.add(id)

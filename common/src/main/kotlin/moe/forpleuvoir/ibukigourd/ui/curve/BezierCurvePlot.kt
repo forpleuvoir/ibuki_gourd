@@ -98,10 +98,10 @@ fun BezierCurvePlot(
     curveColor: Color = Color.Unspecified,
     handleColor: Color = Color.Unspecified,
 ) {
-    require(xRange.endInclusive > xRange.start) { "xRange 必须递增，实际为 $xRange" }
-    require(yRange.endInclusive > yRange.start) { "yRange 必须递增，实际为 $yRange" }
-    require(snapStep > 0f) { "snapStep 必须为正数，实际为 $snapStep" }
-    require(slowMoveFactor > 0f) { "slowMoveFactor 必须为正数，实际为 $slowMoveFactor" }
+    require(xRange.endInclusive > xRange.start) { "xRange must be increasing; was $xRange" }
+    require(yRange.endInclusive > yRange.start) { "yRange must be increasing; was $yRange" }
+    require(snapStep > 0f) { "snapStep must be positive; was $snapStep" }
+    require(slowMoveFactor > 0f) { "slowMoveFactor must be positive; was $slowMoveFactor" }
 
     // 控制点 x 是曲线定义域，越界会让曲线不再是函数：绘制与拖拽基准都用收敛后的值，画布自身保持自洽
     val plotValue = value.normalize()

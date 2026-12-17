@@ -908,7 +908,7 @@ fun TabStripTab(
     content: @Composable () -> Unit,
 ) {
     val state = LocalTabStripState.current
-        ?: error("TabStripTab 只能作为 TabStrip 的 tabs 槽的子项使用")
+        ?: error("TabStripTab can only be used as a child of the TabStrip tabs slot")
     // 下标 = 在 tabs 槽里写下的顺序。这里只准备一个稳定标签，真正的下标由测量趟按组合顺序登记
     // （见 [TabStripState.bindIndices]），点击/淡入时现查 —— 页签增删后不会用到旧号。
     // 钳制趟（只为量窗口首个页签）由 CompositionLocal 直接给下标，不查表。

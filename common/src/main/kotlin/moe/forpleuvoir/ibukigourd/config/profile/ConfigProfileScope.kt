@@ -237,10 +237,10 @@ class ConfigProfileScope(
         synchronized(stateLock) {
             if (managers.none { it === manager }) {
                 require(manager.profileScope === this) {
-                    "manager[${manager.modId}/${manager.name}] 的 profileScope 不是 scope[$id]"
+                    "manager[${manager.modId}/${manager.name}] uses a different profileScope than scope[$id]"
                 }
                 require(managers.none { it.modId == manager.modId && it.name == manager.name }) {
-                    "scope[$id] 已登记同名 manager：${manager.modId}/${manager.name}"
+                    "scope[$id] already contains a manager with the same name: ${manager.modId}/${manager.name}"
                 }
                 managers += manager
             }
@@ -333,7 +333,7 @@ class ConfigProfileScope(
                     }
                 }
             }
-        }.onFailure { log.error("[$id] 扫描档案目录失败: $dir", it) }
+        }.onFailure { log.error("[$id] Failed to scan profile directory: $dir", it) }
         _profileNames.value = names.sorted()
     }
 
@@ -389,7 +389,7 @@ class ConfigProfileScope(
             }
             for (p in lateParticipants) {
                 catching { p.activate(this, latest) }.getOrElse { Result.failure(it) }.onFailure {
-                    lateErrors += IllegalStateException("加载档案数据失败[${p.id}]", it)
+                    lateErrors += IllegalStateException("Failed to load profile data for participant '${p.id}'", it)
                 }
             }
             o.result
@@ -409,7 +409,7 @@ class ConfigProfileScope(
         refreshLocked()
         val exists = withContext(Dispatchers.IO) { Files.isDirectory(profileDir(name)) }
         if (name !in _profileNames.value || !exists) {
-            TransitionOutcome(Result.failure(IllegalArgumentException("档案不存在：$name")))
+            TransitionOutcome(Result.failure(IllegalArgumentException("Profile does not exist: $name")))
         } else {
             applySelection(ProfileSelection.Custom(name), initial = false, persistToken = true)
         }
@@ -424,7 +424,7 @@ class ConfigProfileScope(
         if (!initial && target == current) {
             val tokenError = if (persistToken) writeToken(tokenOf(target)).exceptionOrNull() else null
             return if (tokenError != null) {
-                TransitionOutcome(Result.failure(IllegalStateException("写入选择记录失败：$tokenFile", tokenError)))
+                TransitionOutcome(Result.failure(IllegalStateException("Failed to write selection record: $tokenFile", tokenError)))
             } else TransitionOutcome(Result.success(Unit))
         }
 
@@ -436,7 +436,7 @@ class ConfigProfileScope(
             for (p in participantsSnapshot) {
                 val r = catching { p.saveCurrent(this) }.getOrElse { Result.failure(it) }
                 if (r.isFailure) {
-                    return TransitionOutcome(Result.failure(IllegalStateException("保存档案数据失败[${p.id}]", r.exceptionOrNull())))
+                    return TransitionOutcome(Result.failure(IllegalStateException("Failed to save profile data for participant '${p.id}'", r.exceptionOrNull())))
                 }
             }
             for (m in managersSnapshot) {
@@ -445,7 +445,7 @@ class ConfigProfileScope(
                 if (failures.isNotEmpty()) {
                     val first = failures.entries.first()
                     return TransitionOutcome(
-                        Result.failure(IllegalStateException("保存配置层失败[${m.modId}/${m.name}:${first.key}]", first.value))
+                        Result.failure(IllegalStateException("Failed to save configuration layer [${m.modId}/${m.name}:${first.key}]", first.value))
                     )
                 }
             }
@@ -458,7 +458,7 @@ class ConfigProfileScope(
                 if (m.sources[GLOBAL_KEY] == null) continue
                 val r = loadProfileSource(m, target.name)
                 if (r.isFailure) {
-                    return TransitionOutcome(Result.failure(r.exceptionOrNull() ?: IllegalStateException("加载档案[${target.name}]失败")))
+                    return TransitionOutcome(Result.failure(r.exceptionOrNull() ?: IllegalStateException("Failed to load profile '${target.name}'")))
                 }
                 prepared[m] = r.getOrThrow()
             }
@@ -474,7 +474,7 @@ class ConfigProfileScope(
         } catch (e: Throwable) {
             val rollbackErrors = mutableListOf<Throwable>()
             rollbackManagers(managersSnapshot, current, previousMounted, rollbackErrors)
-            val failure = IllegalStateException("切换配置档案失败", e)
+            val failure = IllegalStateException("Failed to switch configuration profile", e)
             rollbackErrors.forEach { failure.addSuppressed(it) }
             return TransitionOutcome(Result.failure(failure))
         }
@@ -487,7 +487,7 @@ class ConfigProfileScope(
             val r = catching { p.activate(this, target) }.getOrElse { Result.failure(it) }
             if (r.isFailure) {
                 failedParticipant = p
-                failure = IllegalStateException("加载档案数据失败[${p.id}]", r.exceptionOrNull())
+                failure = IllegalStateException("Failed to load profile data for participant '${p.id}'", r.exceptionOrNull())
                 break
             }
             activated += p
@@ -513,7 +513,7 @@ class ConfigProfileScope(
         val changed = if (current != target) current to target else null
 
         return if (tokenFailure != null) {
-            TransitionOutcome(IllegalStateException("选择已切换，但写入选择记录失败：$tokenFile", tokenFailure).let { Result.failure(it) }, changed)
+            TransitionOutcome(IllegalStateException("Profile selection changed, but writing the selection record failed: $tokenFile", tokenFailure).let { Result.failure(it) }, changed)
         } else TransitionOutcome(Result.success(Unit), changed)
     }
 
@@ -546,14 +546,14 @@ class ConfigProfileScope(
     private suspend fun loadProfileSource(manager: ClientModConfigManager, name: String): Result<LocalFileSource> {
         val dir = profileDir(name)
         val exists = withContext(Dispatchers.IO) { Files.isDirectory(dir) }
-        if (!exists) return Result.failure(IllegalStateException("档案目录不存在：$dir"))
+        if (!exists) return Result.failure(IllegalStateException("Profile directory does not exist: $dir"))
         val source = manager.profileSource(dir)
         val loaded = catching { source.load() }.getOrElse { Result.failure(it) }
         loaded.onFailure {
-            return Result.failure(IllegalStateException("加载档案[$name]配置失败[${manager.modId}/${manager.name}]", it))
+            return Result.failure(IllegalStateException("Failed to load configuration for profile '$name' [${manager.modId}/${manager.name}]", it))
         }
         if (source.document == null) {
-            return Result.failure(IllegalStateException("档案[$name]的配置文档未能载入[${manager.modId}/${manager.name}]"))
+            return Result.failure(IllegalStateException("Failed to load configuration document for profile '$name' [${manager.modId}/${manager.name}]"))
         }
         return Result.success(source)
     }
@@ -589,16 +589,16 @@ class ConfigProfileScope(
         for (p in participantsSnapshot) {
             val choice = participantChoices[p.id] ?: continue
             val group = catching { p.createOptions() }.getOrElse {
-                return Result.failure(IllegalStateException("读取参与者[${p.id}]创建选项失败", it))
+                return Result.failure(IllegalStateException("Failed to read creation options for participant '${p.id}'", it))
             } ?: continue
             if (group.options.isEmpty()) continue
             val option = group.options.firstOrNull { it.id == choice.optionId }
-                ?: return Result.failure(IllegalArgumentException("参与者[${p.id}]没有创建选项：${choice.optionId}"))
+                ?: return Result.failure(IllegalArgumentException("No creation option '${choice.optionId}' is available for participant '${p.id}'"))
             if (option.needsSource) {
                 val source = choice.source
-                    ?: return Result.failure(IllegalArgumentException("参与者[${p.id}]的选项[${option.id}]需要指定来源"))
+                ?: return Result.failure(IllegalArgumentException("Option '${option.id}' for participant '${p.id}' requires a source profile"))
                 if (source is ProfileSelection.Custom && source.name !in _profileNames.value) {
-                    return Result.failure(IllegalArgumentException("来源档案不存在：${source.name}"))
+                    return Result.failure(IllegalArgumentException("Source profile does not exist: ${source.name}"))
                 }
             }
         }
@@ -628,27 +628,27 @@ class ConfigProfileScope(
         if (start != ProfileStart.Empty) {
             for (m in managersSnapshot) {
                 val doc = catching { buildDocument(m, start) }.getOrElse {
-                    return fail("生成档案起始内容失败[${m.modId}/${m.name}]", it)
+                    return fail("Failed to build initial profile contents [${m.modId}/${m.name}]", it)
                 }
                 catching { m.writeProfileDocument(dir, doc) }.onFailure {
-                    return fail("写入档案配置失败[${m.modId}/${m.name}]", it)
+                    return fail("Failed to write profile configuration [${m.modId}/${m.name}]", it)
                 }
             }
         }
         catching { withContext(Dispatchers.IO) { Files.createDirectories(dir) } }.onFailure {
-            return fail("创建档案目录失败：$dir", it)
+            return fail("Failed to create profile directory: $dir", it)
         }
 
         // 2) 其他参与者：各自按传入的选择初始化
         for (p in participantsSnapshot) {
             val r = catching { p.create(this, trimmed, participantChoices[p.id]) }.getOrElse { Result.failure(it) }
-            if (r.isFailure) return fail("创建档案数据失败[${p.id}]", r.exceptionOrNull(), p)
+            if (r.isFailure) return fail("Failed to create profile data for participant '${p.id}'", r.exceptionOrNull(), p)
             createdParticipants += p
         }
 
         refreshLocked()
         if (trimmed !in _profileNames.value) {
-            return fail("档案创建后未出现在档案列表中：$trimmed", null)
+            return fail("Profile was not listed after creation: $trimmed", null)
         }
         Result.success(Unit)
     }
@@ -659,7 +659,7 @@ class ConfigProfileScope(
         val result = mutex.withLock {
             refreshLocked()
             if (name !in _profileNames.value) {
-                return@withLock Result.failure(IllegalArgumentException("档案不存在：$name"))
+                return@withLock Result.failure(IllegalArgumentException("Profile does not exist: $name"))
             }
 
             if (_selection.value == ProfileSelection.Custom(name)) {
@@ -678,13 +678,13 @@ class ConfigProfileScope(
                 withContext(Dispatchers.IO) {
                     if (Files.exists(dir)) {
                         val deleted = dir.toFile().deleteRecursively()
-                        if (!deleted && Files.exists(dir)) error("删除目录失败：$dir")
+                        if (!deleted && Files.exists(dir)) error("Failed to delete directory: $dir")
                     }
                 }
             }.onFailure { errors += "profiles" to it }
             refreshLocked()
             if (errors.isNotEmpty()) {
-                Result.failure(IllegalStateException("删除档案失败：${errors.joinToString { it.first }}", errors.first().second))
+                Result.failure(IllegalStateException("Failed to delete profile: ${errors.joinToString { it.first }}", errors.first().second))
             } else Result.success(Unit)
         }
         switched?.let { notifySelectionChanged(it.first, it.second) }
@@ -692,16 +692,16 @@ class ConfigProfileScope(
     }
 
     private fun validateNewName(name: String, existing: List<String>): Result<Unit> {
-        if (name.isEmpty()) return Result.failure(IllegalArgumentException("档案名不能为空"))
+        if (name.isEmpty()) return Result.failure(IllegalArgumentException("Profile name must not be empty"))
         if (name.any { it in ILLEGAL_CHARS || it.code < 0x20 }) {
-            return Result.failure(IllegalArgumentException("档案名不能包含 \\ / : * ? \" < > | 或控制字符"))
+            return Result.failure(IllegalArgumentException("Profile name must not contain \\ / : * ? \" < > | or control characters"))
         }
-        if (name.endsWith('.')) return Result.failure(IllegalArgumentException("档案名不能以 '.' 结尾"))
+        if (name.endsWith('.')) return Result.failure(IllegalArgumentException("Profile name must not end with '.'"))
         val base = name.substringBefore('.').trim().uppercase(Locale.ROOT)
-        if (base in RESERVED_NAMES) return Result.failure(IllegalArgumentException("档案名是 Windows 保留名：$name"))
+        if (base in RESERVED_NAMES) return Result.failure(IllegalArgumentException("Profile name is a reserved Windows name: $name"))
         val lower = name.lowercase(Locale.ROOT)
         if (existing.any { it.lowercase(Locale.ROOT) == lower }) {
-            return Result.failure(IllegalArgumentException("已存在同名档案：$name"))
+            return Result.failure(IllegalArgumentException("A profile with the same name already exists: $name"))
         }
         return Result.success(Unit)
     }
@@ -726,7 +726,7 @@ class ConfigProfileScope(
     private suspend fun readProfileDocument(manager: ClientModConfigManager, profileName: String): SerializeObject {
         val source = manager.profileSource(profileDir(profileName))
         source.load().getOrThrow()
-        return source.document ?: error("档案[$profileName]的配置文档未能载入")
+        return source.document ?: error("Configuration document for profile [$profileName] could not be loaded")
     }
 
     private fun ClientModConfigManager.leafConfigs(): List<Config<*>> = flat.filterIsInstance<Config<*>>()
@@ -752,13 +752,13 @@ class ConfigProfileScope(
      */
     private suspend fun applyToManagerLocked(manager: ClientModConfigManager): Throwable? {
         if (manager.sources[GLOBAL_KEY] == null) {
-            log.warn("[{}] manager [{}/{}] 尚未 init，档案选择在其 init() 后应用", id, manager.modId, manager.name)
+            log.warn("[{}] manager [{}/{}] has not been initialized yet; profile selection will be applied after its init()", id, manager.modId, manager.name)
             return null
         }
         val target = _selection.value
         if (target is ProfileSelection.Custom) {
             val r = loadProfileSource(manager, target.name)
-            if (r.isFailure) return r.exceptionOrNull() ?: IllegalStateException("加载档案[${target.name}]失败")
+            if (r.isFailure) return r.exceptionOrNull() ?: IllegalStateException("Failed to load profile '${target.name}'")
             commitManager(manager, target, r.getOrThrow())
         } else {
             commitManager(manager, target, null)
@@ -773,7 +773,7 @@ class ConfigProfileScope(
                 val target = _selection.value
                 catching { participant.activate(this@ConfigProfileScope, target) }.getOrElse { Result.failure(it) }.exceptionOrNull()
             }
-            if (error != null) reportAsyncError(IllegalStateException("加载档案数据失败[${participant.id}]", error))
+            if (error != null) reportAsyncError(IllegalStateException("Failed to load profile data for participant '${participant.id}'", error))
         }
     }
 

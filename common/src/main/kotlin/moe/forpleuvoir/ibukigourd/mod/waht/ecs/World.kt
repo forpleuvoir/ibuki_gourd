@@ -103,7 +103,7 @@ class World {
     // ============ 组件变更(由 Entity 委托调用)============
 
     internal fun addComponent(entity: Entity, component: Component) {
-        val loc = entity.location ?: error("实体缺少 location: $entity")
+        val loc = entity.location ?: error("Entity is missing location: $entity")
         val oldArch = loc.archetype
         val type = component::class
         // 若旧签名已含该类型,直接替换列内组件(不迁移)

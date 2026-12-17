@@ -480,11 +480,11 @@ private class TableDescriptionBuilder<T> : TableLayoutScope<T> {
     fun build(requireItemKey: Boolean, headerInList: Boolean): TableDescription<T> {
         val rowsEntries = entries.filterIsInstance<TableRowsEntry<T>>()
         require(rowsEntries.all { it.columns.isNotEmpty() }) {
-            "TableLayout: rows(...) 之前必须先声明至少一列 —— column(...) 要写在 rows(...) 前面"
+            "TableLayout: at least one column must be declared before rows(...); call column(...) before rows(...)"
         }
         if (requireItemKey) {
             require(rowsEntries.all { it.itemKey != null }) {
-                "TableLayout: 开启行拖拽（onRowMove）时 rows(..., key = { }) 必填 —— 拖拽库按 key 追踪行身份"
+                "TableLayout: a row key is required when onRowMove is enabled; provide key = { ... } to rows(...)"
             }
         }
 
