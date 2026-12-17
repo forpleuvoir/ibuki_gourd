@@ -12,7 +12,7 @@ object MouseEvent {
      * 此事件会在鼠标按键被按下以及释放时触发，通过广播事件，可以捕获并处理鼠标输入。
      * 该事件可被取消，取消后鼠标输入将不会被进一步处理。
      *
-     * @property keyCode 鼠标按键的键码。
+     * @property keyCode 鼠标按键或滚轮方向的键码；滚轮方向以瞬时按下 + 松开成对广播。
      * @property modifiers 按键修饰符
      * @property isPressed 是否为按下状态
      * @property name 鼠标按键的本地化名称，默认为键码对应的本地化字符串。

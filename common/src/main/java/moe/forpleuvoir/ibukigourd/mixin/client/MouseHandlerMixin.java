@@ -5,9 +5,11 @@ import com.mojang.blaze3d.platform.Window;
 import moe.forpleuvoir.ibukigourd.event.events.client.input.MouseEvent;
 import moe.forpleuvoir.ibukigourd.input.InputHandler;
 import moe.forpleuvoir.ibukigourd.input.MouseButton;
+import moe.forpleuvoir.ibukigourd.input.MouseWheel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.input.MouseButtonInfo;
+import org.lwjgl.sdl.SDLKeyboard;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -82,9 +84,39 @@ public abstract class MouseHandlerMixin {
             double scrollSensitivity = this.minecraft.options.mouseWheelSensitivity().get();
             double scaledXOffset = (discreteScroll ? Math.signum(xoffset) : xoffset) * scrollSensitivity;
             double scaledYOffset = (discreteScroll ? Math.signum(yoffset) : yoffset) * scrollSensitivity;
+            boolean consumed = false;
+            final MouseWheel wheel = MouseWheel.fromScroll(xoffset, yoffset);
+            if (wheel != null) {
+                final int modifiers = SDLKeyboard.SDL_GetModState();
+                final var pressContext = new MouseEvent.MouseKeyContext(
+                        wheel, modifiers, true, wheel.getKeyName(), currentEnv()
+                );
+                MouseEvent.Pressed.invoker().invoke(pressContext);
+                final boolean captured = pressContext.isCancelled();
+                if (captured) {
+                    consumed = true;
+                } else if (!InputHandler.onKeyPress(wheel)) {
+                    consumed = true;
+                }
+
+                final var releaseContext = new MouseEvent.MouseKeyContext(
+                        wheel, modifiers, false, wheel.getKeyName(), currentEnv()
+                );
+                MouseEvent.Released.invoker().invoke(releaseContext);
+                if (releaseContext.isCancelled()) {
+                    consumed = true;
+                }
+                if (!captured && !InputHandler.onKeyRelease(wheel)) {
+                    consumed = true;
+                }
+            }
+
             final var context = new MouseEvent.ScrollingContext(scaledXOffset, scaledYOffset, currentEnv());
             MouseEvent.Scrolling.invoker().invoke(context);
             if (context.isCancelled()) {
+                consumed = true;
+            }
+            if (consumed) {
                 ci.cancel();
             }
         }

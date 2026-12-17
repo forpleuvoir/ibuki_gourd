@@ -30,7 +30,9 @@ sealed interface KeyCode : Matchable<Regex> {
     companion object : Codec<KeyCode> {
 
         val ALL_KEYS by lazy {
-            Keyboard.entries.map { it as KeyCode } + MouseButton.entries.map { it as KeyCode }
+            Keyboard.entries.map { it as KeyCode } +
+                    MouseButton.entries.map { it as KeyCode } +
+                    MouseWheel.entries.map { it as KeyCode }
         }
 
         /**
@@ -46,11 +48,17 @@ sealed interface KeyCode : Matchable<Regex> {
         @JvmStatic
         fun fromCode(code: Int): KeyCode = Keyboard.fromCode(code)
 
+        /** 按序列化用的翻译键解析：先匹配滚轮方向的自有翻译键，再交给原版 [InputConstants.getKey]。 */
+        @JvmStatic
+        fun fromTranslationKey(translationKey: String): KeyCode =
+            MouseWheel.fromTranslationKey(translationKey)
+                ?: fromKey(InputConstants.getKey(translationKey))
+
         override fun serialization(target: KeyCode): SerializeElement = SerializePrimitive(target.translationKey)
 
         override fun deserialization(data: SerializeElement): Result<KeyCode> = DeserializationException.runCatching {
             data.checkType<SerializePrimitive, KeyCode> {
-                fromKey(InputConstants.getKey(it.asString!!))
+                fromTranslationKey(it.asString!!)
             }
         }
     }
