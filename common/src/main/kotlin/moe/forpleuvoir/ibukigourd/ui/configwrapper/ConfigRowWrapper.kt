@@ -35,7 +35,6 @@ import moe.forpleuvoir.compose_minecraft.platform.ui.thenIf
 import moe.forpleuvoir.compose_minecraft.platform.ui.thenIfNotNull
 import moe.forpleuvoir.ibukigourd.config.translateComment
 import moe.forpleuvoir.ibukigourd.config.translateText
-import moe.forpleuvoir.ibukigourd.config.translateText
 import moe.forpleuvoir.ibukigourd.lang.IGLang
 import moe.forpleuvoir.ibukigourd.text.InlineStyleText
 import moe.forpleuvoir.ibukigourd.text.Literal
@@ -48,7 +47,6 @@ import moe.forpleuvoir.ibukigourd.ui.sokitsu.Text
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.TextFieldDefaults
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.hoverHighlight
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.theme.SokitsuTheme
-import moe.forpleuvoir.ibukigourd.text.InlineStyleText
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.theme.resolve
 import moe.forpleuvoir.ibukigourd.ui.sokitsu.tooltip.tooltip
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -281,12 +279,6 @@ fun ConfigName(config: ConfigNode, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * 重置按钮：把节点恢复默认值，点击时图标转一圈；已处于默认值（不可重置）时禁用。
- *
- * @param resettable 目标节点
- * @param onReset 重置后的回调
- */
 /** 未启用档案时给选择状态收集用的占位流。 */
 private val NoProfileSelection = MutableStateFlow<ProfileSelection>(ProfileSelection.Global)
 
@@ -308,6 +300,12 @@ private fun applyReset(
     }
 }
 
+/**
+ * 重置按钮：把节点恢复默认值，点击时图标转一圈；已处于默认值（不可重置）时禁用。
+ *
+ * @param resettable 目标节点
+ * @param onReset 重置后的回调
+ */
 @Composable
 fun ResetButton(resettable: Resettable, onReset: () -> Unit = {}) {
     val isDefault by resettable.asDefaultState()

@@ -218,5 +218,7 @@
   "ibukigourd.profile.start_delta": "Delta",
   "ibukigourd.profile.start_merged": "Full (merged with global)",
   "ibukigourd.profile.create_action": "Create",
-  "ibukigourd.profile.source_title": "Выберите источник"
+  "ibukigourd.profile.source_title": "Выберите источник",
+  "ibukigourd.profile.create_failed": "Не удалось создать",
+  "ibukigourd.profile.switch_failed": "Не удалось переключить"
 }

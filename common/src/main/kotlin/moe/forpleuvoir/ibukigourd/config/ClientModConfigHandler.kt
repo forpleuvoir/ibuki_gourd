@@ -28,6 +28,7 @@ object ClientModConfigHandler : ModConfigHandler<ClientModConfigManager>, Initia
      * 带 [ClientModConfigManager.profileScope] 的 manager 所属作用域会被自动收集，无需重复登记；
      * 仅含 [moe.forpleuvoir.ibukigourd.config.profile.ProfileParticipant] 的作用域需要在此登记。
      */
+    @Suppress("unused")
     fun registerScope(scope: ConfigProfileScope) {
         profileScopes += scope
     }
@@ -46,11 +47,13 @@ object ClientModConfigHandler : ModConfigHandler<ClientModConfigManager>, Initia
             if (scoped && manager.sources.writeTarget == null) manager.sources.writeTarget = manager.globalSource
             log.info("[${manager.modId} - ${manager.name}]client config init")
             runBlocking {
-                runCatching {
+                try {
                     manager.load()
-                }.onFailure {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
                     manager.forceSave()
-                    log.error("[${manager.modId}] client config load failed", it)
+                    log.error("[${manager.modId}] client config load failed", e)
                 }
                 if (scoped && manager.globalSource.document != null) {
                     manager.materialize(manager.globalSource, missingOnly = true)

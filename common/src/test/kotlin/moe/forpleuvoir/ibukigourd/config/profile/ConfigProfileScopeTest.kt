@@ -5,6 +5,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import moe.forpleuvoir.ibukigourd.config.ClientModConfigManager
 import moe.forpleuvoir.nebula.config.item.configInt
@@ -18,6 +19,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** [ConfigProfileScope] 的行为测试：opt-in、scope 隔离、切换事务 / 回滚、晚注册套用、token 自愈、名称校验。 */
 class ConfigProfileScopeTest {
@@ -56,9 +60,18 @@ class ConfigProfileScopeTest {
         }
     }
 
-    private suspend fun await(timeoutMs: Long = 3000, condition: () -> Boolean) {
-        withTimeout(timeoutMs) {
-            while (!condition()) delay(10)
+    private suspend fun writeFile(path: Path, text: String) {
+        withContext(Dispatchers.IO) {
+            path.parent?.let { Files.createDirectories(it) }
+            Files.writeString(path, text)
+        }
+    }
+
+    private suspend fun readFile(path: Path): String = withContext(Dispatchers.IO) { Files.readString(path) }
+
+    private suspend fun await(timeout: Duration = 3.seconds, condition: () -> Boolean) {
+        withTimeout(timeout) {
+            while (!condition()) delay(10.milliseconds)
         }
     }
 
@@ -116,19 +129,18 @@ class ConfigProfileScopeTest {
         initAndLoad(manager)
 
         val bad = scope.profileDir("bad")
-        Files.createDirectories(bad)
-        Files.writeString(bad.resolve("moda.config.yml"), "count: [1, 2")
-        Files.writeString(scope.tokenFile, "profile:bad")
+        writeFile(bad.resolve("moda.config.yml"), "count: [1, 2")
+        writeFile(scope.tokenFile, "profile:bad")
 
         assertTrue(scope.restore().isFailure)
         assertEquals(ProfileSelection.Global, scope.selection.value)
-        assertEquals("profile:bad", Files.readString(scope.tokenFile))
+        assertEquals("profile:bad", readFile(scope.tokenFile))
         assertNull(scope.activeProfileSource(manager))
 
         // 选择已是 Global → 命中 no-op 分支，但仍应把 token 修回 global
         assertTrue(scope.selectGlobal().isSuccess)
         assertEquals(ProfileSelection.Global, scope.selection.value)
-        assertEquals("global", Files.readString(scope.tokenFile))
+        assertEquals("global", readFile(scope.tokenFile))
     }
 
     // ---------------------------------------------------------------- 4. 晚注册套用当前选择
@@ -369,7 +381,7 @@ class ConfigProfileScopeTest {
         scope.profileDir("P").toFile().deleteRecursively()
         assertTrue(scope.selectProfile("P").isFailure)
         assertEquals(ProfileSelection.Global, scope.selection.value)
-        assertEquals("global", Files.readString(scope.tokenFile))
+        assertEquals("global", readFile(scope.tokenFile))
     }
 
     @Test
@@ -387,10 +399,51 @@ class ConfigProfileScopeTest {
         }
         val sel = scope.selection.value
         val expectedToken = if (sel is ProfileSelection.Custom) "profile:${sel.name}" else "global"
-        assertEquals(expectedToken, Files.readString(scope.tokenFile))
+        assertEquals(expectedToken, readFile(scope.tokenFile))
         assertEquals(setOf("P"), scope.profileNames.value.toSet())
     }
 
+    // ---------------------------------------------------------------- 6b. 监听器
+
+    @Test
+    fun `selection and async error listeners notify and can unsubscribe`(): Unit = runBlocking {
+        val scope = ConfigProfileScope("listeners", tempDir("listeners-"))
+        val manager = TestManager("moda", "config", scope, tempDir("listeners-global-"))
+        initAndLoad(manager)
+        assertTrue(scope.restore().isSuccess)
+        assertTrue(scope.createProfile("P", ProfileStart.Empty).isSuccess)
+
+        val events = mutableListOf<String>()
+        val unsubscribe = scope.onSelectionChanged { from, to ->
+            synchronized(events) { events.add("$from->$to") }
+        }
+        assertTrue(scope.selectProfile("P").isSuccess)
+        assertEquals(
+            listOf("${ProfileSelection.Global}->${ProfileSelection.Custom("P")}"),
+            synchronized(events) { events.toList() },
+        )
+        unsubscribe()
+        assertTrue(scope.selectGlobal().isSuccess)
+        assertEquals(1, synchronized(events) { events.size })
+
+        var asyncError: Throwable? = null
+        val unsubscribeError = scope.onAsyncError { synchronized(events) { asyncError = it } }
+        scope.register(object : ProfileParticipant {
+            override val id = "faulty"
+            override suspend fun saveCurrent(scope: ConfigProfileScope) = Result.success(Unit)
+            override suspend fun activate(scope: ConfigProfileScope, target: ProfileSelection): Result<Unit> =
+                Result.failure(IllegalStateException("activate-boom"))
+
+            override suspend fun create(scope: ConfigProfileScope, profile: String, choice: ProfileCreateChoice?) = Result.success(Unit)
+            override suspend fun delete(scope: ConfigProfileScope, profile: String) = Result.success(Unit)
+        })
+        await { synchronized(events) { asyncError != null } }
+        val err = synchronized(events) { asyncError }
+        assertNotNull(err)
+        assertEquals("activate-boom", err.cause?.message)
+        assertEquals(true, err.message?.contains("faulty"), "message=${err.message}")
+        unsubscribeError()
+    }
     // ---------------------------------------------------------------- 7. 名称校验
 
     @Test

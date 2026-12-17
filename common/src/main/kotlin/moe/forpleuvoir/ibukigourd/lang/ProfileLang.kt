@@ -48,4 +48,8 @@ object ProfileLang {
     inline val startMerged get() = lang("start_merged")
 
     inline val sourceTitle get() = lang("source_title")
+
+    inline val createFailed get() = lang("create_failed")
+
+    inline val switchFailed get() = lang("switch_failed")
 }

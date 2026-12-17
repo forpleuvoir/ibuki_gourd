@@ -226,5 +226,7 @@
   "ibukigourd.profile.start_delta": "增量",
   "ibukigourd.profile.start_merged": "全部（合并全局）",
   "ibukigourd.profile.create_action": "新建",
-  "ibukigourd.profile.source_title": "选择来源"
+  "ibukigourd.profile.source_title": "选择来源",
+  "ibukigourd.profile.create_failed": "创建失败",
+  "ibukigourd.profile.switch_failed": "切换失败"
 }

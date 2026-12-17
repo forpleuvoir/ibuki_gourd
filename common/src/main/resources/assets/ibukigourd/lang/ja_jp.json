@@ -218,5 +218,7 @@
   "ibukigourd.profile.start_delta": "Delta",
   "ibukigourd.profile.start_merged": "Full (merged with global)",
   "ibukigourd.profile.create_action": "Create",
-  "ibukigourd.profile.source_title": "ソースを選択"
+  "ibukigourd.profile.source_title": "ソースを選択",
+  "ibukigourd.profile.create_failed": "作成に失敗しました",
+  "ibukigourd.profile.switch_failed": "切り替えに失敗しました"
 }

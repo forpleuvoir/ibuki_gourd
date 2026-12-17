@@ -212,5 +212,7 @@
   "ibukigourd.profile.start_delta": "Delta",
   "ibukigourd.profile.start_merged": "Full (merged with global)",
   "ibukigourd.profile.create_action": "Create",
-  "ibukigourd.profile.source_title": "Sélectionner la source"
+  "ibukigourd.profile.source_title": "Sélectionner la source",
+  "ibukigourd.profile.create_failed": "Échec de la création",
+  "ibukigourd.profile.switch_failed": "Échec du changement"
 }

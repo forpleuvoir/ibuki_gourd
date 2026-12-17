@@ -288,11 +288,11 @@ private fun CreateProfileDialog(scope: ConfigProfileScope, onCancel: () -> Unit,
                         try {
                             val created = scope.createProfile(name, start, choices)
                             if (created.isFailure) {
-                                error = created.exceptionOrNull()?.message ?: "创建失败"
+                                error = created.exceptionOrNull()?.message ?: IGLang.Profile.createFailed.string
                                 return@launch
                             }
                             val selected = scope.selectProfile(name)
-                            onCreated(name, selected.exceptionOrNull()?.let { it.message ?: "切换失败" })
+                            onCreated(name, selected.exceptionOrNull()?.let { it.message ?: IGLang.Profile.switchFailed.string })
                         } finally {
                             submitting = false
                         }
