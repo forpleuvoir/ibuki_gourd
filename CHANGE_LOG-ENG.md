@@ -1,5 +1,11 @@
 > Entries for v1.0.0-alpha and earlier are maintained in Chinese only; see `CHANGE_LOG.md`.
 
+v1.2.1
+  - **[Input]** Mouse wheel directions can now be used as keybinds and key codes; added missing keypad SDL scancodes and fixed localization of mouse side buttons
+  - **[UI]** Keybind settings rows now use a two-segment radio button group (capture + extended settings); adapted to compose-minecraft 0.2.4 IME preedit box (preedit text style and theme colors)
+  - **[Config]** Cleaned up multi-profile IDE hints and localized creation / switch failure messages; production logs and error messages are now English-only
+  - **[Build]** `compose-minecraft` bumped to `0.2.4`
+
 v1.2.0
   - **[Config]** Multi-profile configuration: `ClientModConfigManager` accepts an optional `profileScope`; `ConfigProfileScope` owns profile names, selection, token and directory, with layered Global / Custom profiles (a custom profile stores only overrides and inherits the rest from Global). Supports switching Global / Custom, creating a profile from defaults, Global or another profile (delta or merged), deleting profiles, and holding the reset-to-global key while clicking reset to remove an override back to Global
   - **[Config]** General profile infrastructure: `ProfileParticipant` brings non-config data into the same switch / create / delete transaction, and `ProfileCreateOption` / `ProfileCreateOptionGroup` / `ProfileCreateChoice` / `ProfileText` let participants declare creation options and sources. Failed switches, creations and deletions roll back; corrupt or unreadable profiles are not selected and report an error, and names are validated against illegal characters, Windows reserved names, trailing dots and case-insensitive duplicates

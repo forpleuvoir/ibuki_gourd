@@ -31,7 +31,7 @@
 | 依赖库 | `nebula` `0.5.0` |
 | 构建工具 | Gradle `9.8.2`（Kotlin DSL），版本目录 `gradle/libs.versions.toml` |
 
-版本号集中在 `gradle.properties`（`group` / `mod_id` / `mod_name` / `version` 等）与 `gradle/libs.versions.toml`。`version` 当前为 `1.2.0`。
+版本号集中在 `gradle.properties`（`group` / `mod_id` / `mod_name` / `version` 等）与 `gradle/libs.versions.toml`。`version` 当前为 `1.2.1`。
 
 ## 仓库结构
 
