@@ -132,6 +132,8 @@
   "ibukigourd.config.gui.quick_action_key_code.comment": "撳咗之後一啲操作可以跳過確認之類嘅流程直接執行",
   "ibukigourd.config.gui.hide_action_key_code": "隱藏操作按鍵",
   "ibukigourd.config.gui.hide_action_key_code.comment": "撳咗之後可以隱藏一啲組件，主要係浮動按鈕之類嘅組件",
+  "ibukigourd.config.gui.reset_to_global_key_code": "恢復全域按鍵",
+  "ibukigourd.config.gui.reset_to_global_key_code.comment": "撳住此按鍵並點擊重設按鈕，將此項從目前自訂檔案中移除並回落全域（僅檔案覆蓋項可用）",
   "ibukigourd.config.gui.theme": "主題",
   "ibukigourd.config.gui.theme.comment": "用戶介面嘅主題設定，唔係所有介面都會套用呢個設定，取決於介面嘅開發者",
   "ibukigourd.config.gui.theme.mode": "配色方案",

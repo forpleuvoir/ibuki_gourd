@@ -130,6 +130,8 @@
   "ibukigourd.config.gui.quick_action_key_code.comment": "Enfoncez pour que certaines opérations sautent la confirmation et s'exécutent directement",
   "ibukigourd.config.gui.hide_action_key_code": "Touche de masquage",
   "ibukigourd.config.gui.hide_action_key_code.comment": "Enfoncez pour masquer certains composants, principalement les boutons flottants",
+  "ibukigourd.config.gui.reset_to_global_key_code": "Touche de retour au Global",
+  "ibukigourd.config.gui.reset_to_global_key_code.comment": "Maintenez cette touche enfoncée puis cliquez sur le bouton de réinitialisation pour retirer cet élément du profil personnalisé actuel et revenir au Global (uniquement les éléments redéfinis par le profil)",
   "ibukigourd.config.gui.theme": "Thème",
   "ibukigourd.config.gui.theme.comment": "Paramètres de thème de l'interface. Ce paramètre ne s'applique pas à toutes les interfaces, cela dépend du développeur",
   "ibukigourd.config.gui.theme.mode": "Palette de couleurs",

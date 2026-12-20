@@ -1,5 +1,9 @@
 > Entries for v1.0.0-alpha and earlier are maintained in Chinese only; see `CHANGE_LOG.md`.
 
+v1.2.2
+  - **[Config]** Added the missing localization entries for the "Reset to Global Key" option across all bundled languages
+  - **[Build]** `compose-minecraft` bumped to `0.2.5`
+
 v1.2.1
   - **[Input]** Mouse wheel directions can now be used as keybinds and key codes; added missing keypad SDL scancodes and fixed localization of mouse side buttons
   - **[UI]** Keybind settings rows now use a two-segment radio button group (capture + extended settings); adapted to compose-minecraft 0.2.4 IME preedit box (preedit text style and theme colors)

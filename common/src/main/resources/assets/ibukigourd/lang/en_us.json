@@ -132,6 +132,8 @@
   "ibukigourd.config.gui.quick_action_key_code.comment": "When pressed, some operations can skip confirmation and execute directly",
   "ibukigourd.config.gui.hide_action_key_code": "Hide Action Key",
   "ibukigourd.config.gui.hide_action_key_code.comment": "When pressed, hides certain components, mainly floating buttons and such",
+  "ibukigourd.config.gui.reset_to_global_key_code": "Reset to Global Key",
+  "ibukigourd.config.gui.reset_to_global_key_code.comment": "Hold this key while clicking the reset button to remove the item from the current custom profile and fall back to Global (only items overridden by the profile)",
   "ibukigourd.config.gui.theme": "Theme",
   "ibukigourd.config.gui.theme.comment": "Theme settings for the user interface. Not all interfaces will apply this setting. It depends on the interface developer",
   "ibukigourd.config.gui.theme.mode": "Color Scheme",
