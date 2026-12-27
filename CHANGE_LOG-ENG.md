@@ -1,5 +1,8 @@
 > Entries for v1.0.0-alpha and earlier are maintained in Chinese only; see `CHANGE_LOG.md`.
 
+v1.2.3
+  - **[Build]** `compose-minecraft` bumped to `0.2.6`
+
 v1.2.2
   - **[Config]** Added the missing localization entries for the "Reset to Global Key" option across all bundled languages
   - **[Build]** `compose-minecraft` bumped to `0.2.5`
